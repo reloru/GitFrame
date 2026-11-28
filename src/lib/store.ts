@@ -10,7 +10,13 @@ import { findDuplicate, type DuplicateMatch, type GrabIdentity } from './dedupe.
 
 export interface Frame {
   readonly id: string;
+  /** Where the playhead was for the capture: inside the frame, never on its edge. Used to return to it. */
   readonly time: number;
+  /**
+   * When the captured frame starts showing on the video's timeline: the time
+   * the clock showed for it, and the one its labels and file name carry.
+   */
+  readonly frameTime: number;
   readonly blob: Blob;
   readonly url: string;
   readonly width: number;

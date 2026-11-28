@@ -322,8 +322,13 @@ main {
   font-weight: 700;
 }
 
-.scrub__total {
+.scrub__total,
+.scrub__frame {
   color: var(--muted);
+}
+
+.scrub__frame[hidden] {
+  display: none;
 }
 
 /*
