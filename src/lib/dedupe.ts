@@ -1,14 +1,14 @@
 /**
  * Duplicate-grab detection.
  *
- * A grab is identified by the video it came from plus the position on that
- * video's timeline — never by comparing pixels, which would cost a full decode
- * per candidate on a phone.
+ * A grab is identified by the video it came from plus the frame it shows,
+ * named by the time that frame starts — never by comparing pixels, which would
+ * cost a full decode per candidate on a phone. The playhead is not used: the
+ * scrubber leaves it anywhere inside a frame and batch runs put it at the
+ * middle, so two captures of one frame would have different playheads.
  *
- * The timeline position is matched within a fixed tolerance rather than by
- * exact float equality, because the scrubber writes arbitrary millisecond
- * values into `currentTime` (`step="0.001"` in index.html) and a round trip
- * through the transport controls need not land on the same float. The tolerance
+ * Frame times are matched within a fixed tolerance rather than by exact float
+ * equality, so that arithmetic on the same frame's time always matches. The tolerance
  * is deliberately *not* derived from the fps setting: that value is typed by the
  * user, not read from the file, and a window of `1/fps` would be wider than a
  * real frame on any clip whose true rate is higher — merging two genuinely
@@ -70,7 +70,8 @@ export function outputSignature(settings: Settings): string {
 /** The parts of a capture that decide whether it duplicates another. */
 export interface GrabIdentity {
   readonly videoKey: string;
-  readonly time: number;
+  /** When the captured frame starts showing (see `Frame.frameTime`). */
+  readonly frameTime: number;
   readonly signature: string;
 }
 
@@ -92,8 +93,8 @@ export function isSameMoment(
   // grabs are not evidence of a duplicate, and warning on one would be worse
   // than missing it.
   if (a.videoKey === '' || a.videoKey !== b.videoKey) return false;
-  if (!isUsableTime(a.time) || !isUsableTime(b.time)) return false;
-  return Math.abs(a.time - b.time) <= tolerance;
+  if (!isUsableTime(a.frameTime) || !isUsableTime(b.frameTime)) return false;
+  return Math.abs(a.frameTime - b.frameTime) <= tolerance;
 }
 
 /** True when two grabs would produce the same file: same moment, same output settings. */
@@ -123,7 +124,7 @@ export function findDuplicate<T extends GrabIdentity>(
   for (const frame of frames) {
     if (!isSameMoment(frame, candidate, tolerance)) continue;
     const kind: DuplicateKind = frame.signature === candidate.signature ? 'exact' : 'settings';
-    const delta = Math.abs(frame.time - candidate.time);
+    const delta = Math.abs(frame.frameTime - candidate.frameTime);
     const better = best === null || (kind === 'exact' && best.kind === 'settings') || (kind === best.kind && delta < bestDelta);
     if (better) {
       best = { frame, kind };

@@ -729,59 +729,86 @@ describe('frame times from the file', () => {
     expect(h.el('every-frame-note').textContent).toContain('so how long that is varies too');
   });
 
-  it('keeps the file\'s frame times while the picture matches them', async () => {
-    const h = setup({ duration: 0.58, readFrameTiming: table() });
-    const paint = presentFrames(h, (time) => {
+  describe('for a clip whose edit list starts part-way into a frame', () => {
+    // As the file says (Safari): a cut first frame, then every 1/30 s from 15 ms.
+    const file = Float64Array.from([-0.0183, 0.015, 0.0483, 0.0817, 0.115]);
+    // As Chromium plays it: the cut frame dropped, the rest moved 15 ms earlier.
+    const trimmed = Float64Array.from([0, 0.0333, 0.0667, 0.1]);
+    const timing = () => () =>
+      Promise.resolve({ fps: 30, constant: true, frames: 5, starts: file, end: 0.1483, trimmed: { starts: trimmed, end: 0.1333 } });
+    const startAt = (starts: Float64Array) => (time: number) => {
       let i = 0;
       while (i + 1 < starts.length && starts[i + 1]! <= time + 1e-9) i += 1;
       return starts[i];
-    });
-    const video = await load(h);
-    paint();
-    h.click('fwd-frame');
-    await tick();
-    paint();
-    h.click('fwd-frame');
-    expect(video.currentTime).toBeCloseTo(0.29, 9);
-  });
-
-  it('falls back to the frame rate when the picture shows a frame at a time the file does not list', async () => {
-    const h = setup({ duration: 0.58, readFrameTiming: table() });
-    const paint = presentFrames(h, (time) => time + 0.01);
-    const video = await load(h);
-    paint();
-    h.click('fwd-frame');
-    // One frame on an even 40 fps grid, not the file's 20 ms frame.
-    expect(video.currentTime).toBeCloseTo(1.5 / 40, 9);
-    h.click('mode-every');
-    expect(h.el('every-frame-note').textContent).toContain('some captures may repeat a frame');
-  });
-
-  it('only judges the table on a still picture with a frame time', async () => {
-    const h = setup({ duration: 0.58, readFrameTiming: table() });
-    const painted: { mediaTime?: number } = {};
-    const paint = presentFrames(h, () => painted.mediaTime);
-    const video = await load(h);
-    paint(); // no frame time given
-    h.click('play-toggle');
-    await tick();
-    h.media.emitMetadata();
-    painted.mediaTime = 0.3;
-    video.dispatchEvent(new Event('loadeddata'));
-    paint(); // playing: the playhead runs ahead of the painted frame
-    h.click('play-toggle');
-    h.click('fwd-frame');
-    expect(video.currentTime).toBeCloseTo(0.03, 9);
-  });
-
-  it('keeps the table when presented-frame callbacks are unavailable', async () => {
-    const h = setup({ duration: 0.58, readFrameTiming: table() });
-    h.el<HTMLVideoElement>('video').requestVideoFrameCallback = () => {
-      throw new Error('not supported');
     };
-    const video = await load(h);
-    h.click('fwd-frame');
-    expect(video.currentTime).toBeCloseTo(0.03, 9);
+
+    it('keeps the file\'s layout for a browser that shows the cut frame', async () => {
+      const h = setup({ duration: 0.15, readFrameTiming: timing() });
+      const paint = presentFrames(h, startAt(file));
+      const video = await load(h);
+      h.click('fwd-frame');
+      await tick();
+      paint();
+      h.click('fwd-frame');
+      expect(video.currentTime).toBeCloseTo((0.0483 + 0.0817) / 2, 9);
+      expect(h.el('time-current').textContent).toBe('0:00.048');
+    });
+
+    it('switches to Chromium\'s layout once the browser shows a frame exactly where that layout puts it', async () => {
+      const h = setup({ duration: 0.15, readFrameTiming: timing() });
+      const paint = presentFrames(h, startAt(trimmed));
+      const video = await load(h);
+      paint(); // the cut frame on screen: no evidence either way
+      expect(h.el('time-current').textContent).toBe('0:00.000');
+      h.click('fwd-frame');
+      expect(h.el('time-current').textContent).toBe('0:00.015');
+      await tick();
+      paint();
+      // The playhead is where it was; the browser showed Chromium's first frame there.
+      expect(h.el('time-current').textContent).toBe('0:00.000');
+      expect(h.el('frame-count').textContent).toBe('frame 1 / 4');
+      h.click('fwd-frame');
+      expect(video.currentTime).toBeCloseTo((0.0333 + 0.0667) / 2, 9);
+    });
+
+    it('keeps the file\'s layout when the browser reports a time that fits neither', async () => {
+      const h = setup({ duration: 0.15, readFrameTiming: timing() });
+      const paint = presentFrames(h, (time) => time);
+      const video = await load(h);
+      for (let i = 0; i < 3; i += 1) {
+        h.click('fwd-frame');
+        await tick();
+        paint();
+      }
+      expect(video.currentTime).toBeCloseTo((0.0817 + 0.115) / 2, 9);
+      expect(h.el('frame-count').textContent).toBe('frame 4 / 5');
+    });
+
+    it('only judges a still picture with a frame time', async () => {
+      const h = setup({ duration: 0.15, readFrameTiming: timing() });
+      const painted: { mediaTime?: number } = {};
+      const paint = presentFrames(h, () => painted.mediaTime);
+      const video = await load(h);
+      h.click('fwd-frame');
+      await tick();
+      paint(); // no frame time given
+      h.click('play-toggle');
+      painted.mediaTime = 0;
+      video.dispatchEvent(new Event('loadeddata'));
+      paint(); // playing: the playhead runs ahead of the painted frame
+      h.click('play-toggle');
+      expect(h.el('time-current').textContent).toBe('0:00.015');
+    });
+
+    it('keeps the file\'s layout when presented-frame callbacks are unavailable', async () => {
+      const h = setup({ duration: 0.15, readFrameTiming: timing() });
+      h.el<HTMLVideoElement>('video').requestVideoFrameCallback = () => {
+        throw new Error('not supported');
+      };
+      const video = await load(h);
+      h.click('fwd-frame');
+      expect(video.currentTime).toBeCloseTo((0.015 + 0.0483) / 2, 9);
+    });
   });
 
   it('steps on an even grid at a rate the user sets', async () => {
@@ -1181,6 +1208,42 @@ describe('crop', () => {
 
     expect(h.app.settings.crop).toBeNull();
     expect(h.el('crop-preview').hidden).toBe(true);
+  });
+});
+
+describe('duplicates are the same frame, wherever the playhead sits in it', () => {
+  function scrubTo(h: Harness, seconds: number): void {
+    const scrub = h.el<HTMLInputElement>('scrub');
+    scrub.value = String(seconds);
+    scrub.dispatchEvent(new Event('input'));
+    scrub.dispatchEvent(new Event('change'));
+  }
+
+  it('warns about a scrubbed grab of a frame already grabbed by stepping', async () => {
+    const h = setup({ duration: 10, timers: new ManualTimers() });
+    await h.loadVideo();
+    h.click('fwd-second'); // the middle of frame 30
+    h.click('grab-btn');
+    await h.app.whenIdle();
+    scrubTo(h, 1.004); // still frame 30, 13 ms from where the first grab was
+    h.click('grab-btn');
+    await h.app.whenIdle();
+    expect(h.app.store.count).toBe(1);
+    expect(h.el('toast').textContent).toBe('Already grabbed — click again to grab');
+  });
+
+  it('leaves out of a batch the frames grabbed by hand from a scrubbed playhead', async () => {
+    const h = setup({ duration: 3 });
+    await h.loadVideo();
+    for (const seconds of [0.004, 1.03, 2.001]) {
+      scrubTo(h, seconds);
+      h.click('grab-btn');
+      await h.app.whenIdle();
+    }
+    h.click('auto-btn'); // every 1 s: frames 0, 30 and 60
+    await h.app.whenIdle();
+    expect(h.app.store.count).toBe(3);
+    expect(h.el('toast').textContent).toBe('All 3 frames are already grabbed');
   });
 });
 

@@ -48,6 +48,19 @@ export interface FrameTiming {
   readonly starts?: Float64Array;
   /** When the last frame in `starts` stops showing. */
   readonly end?: number;
+  /**
+   * The frames as Chromium lays them out, for a track whose edit list starts
+   * part-way into a frame. Safari shows the rest of that frame first, as the
+   * file says. Chromium reads the file through FFmpeg, which drops that frame
+   * and starts the timeline at the next one, moving every later frame earlier
+   * by the cut frame's remaining length. Absent when the two agree.
+   */
+  readonly trimmed?: FrameLayout;
+}
+
+export interface FrameLayout {
+  readonly starts: Float64Array;
+  readonly end: number;
 }
 
 /**
@@ -251,7 +264,7 @@ function frameTable(
   timescale: number,
   window: EditWindow,
   frames: number,
-): { starts: Float64Array; end: number } | null {
+): (FrameLayout & { trimmed?: FrameLayout }) | null {
   if (frames > MAX_TABLE_FRAMES) return null;
   const shown = new Float64Array(frames);
   let lastEnd = Number.NEGATIVE_INFINITY;
@@ -287,7 +300,14 @@ function frameTable(
     kept.push(start);
   }
   if (kept.length === 0) return null;
-  return { starts: Float64Array.from(kept), end };
+  const starts = Float64Array.from(kept);
+  if (kept.length < 2 || kept[0]! >= window.delay - 1e-9) return { starts, end };
+  const shift = kept[1]! - window.delay;
+  return {
+    starts,
+    end,
+    trimmed: { starts: Float64Array.from(kept.slice(1), (start) => start - shift), end: end - shift },
+  };
 }
 
 /** Rates within this share of a standard one are that rate, measured a little off. */
@@ -359,9 +379,10 @@ function timingFromMoov(view: DataView, moov: Box): FrameTiming | null {
       : (frames * timescale) / ticks;
     const fps = constant ? timescale / dominant : averageRate(average);
     if (!Number.isFinite(fps) || fps <= 0) continue;
-    return table
-      ? { fps, constant, frames, starts: table.starts, end: table.end }
-      : { fps, constant, frames };
+    if (!table) return { fps, constant, frames };
+    return table.trimmed
+      ? { fps, constant, frames, starts: table.starts, end: table.end, trimmed: table.trimmed }
+      : { fps, constant, frames, starts: table.starts, end: table.end };
   }
   return null;
 }

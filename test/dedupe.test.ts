@@ -15,7 +15,7 @@ import { MAX_FPS } from '../src/lib/time.js';
 const SIG = 'jpeg:1.00:0:none';
 
 function grab(time: number, overrides: Partial<GrabIdentity> = {}): GrabIdentity {
-  return { videoKey: 'clip', time, signature: SIG, ...overrides };
+  return { videoKey: 'clip', frameTime: time, signature: SIG, ...overrides };
 }
 
 describe('videoKeyFor', () => {

@@ -36,9 +36,14 @@ Worker.
 - Times handed to the video are frame centres, not frame boundaries. Stepping,
   ±1 s and batch plans all go through a `FrameTimeline` (`src/lib/time.ts`):
   the file's own frame times from `readFrameTiming` (stts + ctts + edit list)
-  when the rate came from the file, else an even 1/fps grid. `ui.ts` drops the
-  file's table for a clip the first time `requestVideoFrameCallback` reports a
-  presented frame at a time the table doesn't list.
+  when the rate came from the file, else an even 1/fps grid. When a clip's edit
+  list starts part-way into a frame, Safari shows that cut frame and Chromium
+  (via FFmpeg) drops it and shifts the rest; `readFrameTiming` returns both
+  layouts (`trimmed`), and `ui.ts` switches only when a
+  `requestVideoFrameCallback` time matches the trimmed layout exactly and the
+  file's doesn't. Any other reported time is no evidence: never fall back to
+  the grid on a mismatch (on iPhone that replaced correct times with wrong ones).
+- Duplicates are the same frame (`frameTime`), not the same playhead.
 - A range's end includes the frame on show at it, unless the end sits exactly
   on a frame boundary (`framesInRange`, `indexBefore`).
 - What the user reads is a frame's start time (`frameTimeAt`, `Frame.frameTime`):

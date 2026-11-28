@@ -188,7 +188,7 @@ describe('FrameStore', () => {
   describe('findDuplicate', () => {
     const candidate = (time: number, signature = 'jpeg:0.92:1920:none') => ({
       videoKey: 'clip',
-      time,
+      frameTime: time,
       signature,
     });
 
