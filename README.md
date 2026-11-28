@@ -50,6 +50,10 @@ The mobile requirements drove most of the design:
   files, or a rate you type in, step every 1/fps. Every step and every batch
   capture lands on the centre of a frame, never on the boundary between two,
   so no frame is skipped or shown twice
+- The clock shows when the frame on screen starts (frame 2 at 30 fps reads
+  0:00.033), next to a frame counter, so the last frame reads "frame 300 / 300"
+  even though it starts one frame before the clip's end time. Grabbed frames
+  are labelled and named by the same time
 - Grab the current frame, or batch-extract every N seconds, N frames total, or
   every frame in a range
 - Duplicate grabs are flagged before they land: a frame already in the gallery

@@ -41,6 +41,12 @@ Worker.
   presented frame at a time the table doesn't list.
 - A range's end includes the frame on show at it, unless the end sits exactly
   on a frame boundary (`framesInRange`, `indexBefore`).
+- What the user reads is a frame's start time (`frameTimeAt`, `Frame.frameTime`):
+  the clock, range labels, gallery, toasts and file names. `Frame.time` is the
+  mid-frame playhead, used only to seek back to it and to spot duplicates.
+- A step that would land on the frame already on screen does not seek
+  (`stepTo`): Chrome jumps to the clip's end and fires `ended` when sent into
+  the last frame again.
 - Behaviour on iOS Safari cannot be tested here. Chromium via Playwright is the
   nearest check; say so when a change depends on Safari specifics.
 - `package.json` overrides `minimatch` to 11.x under

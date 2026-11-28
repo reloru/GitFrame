@@ -31,6 +31,7 @@ import { FrameStore, type Frame } from '../lib/store.js';
 import {
   type FrameTimeline,
   clamp,
+  indexBefore,
   formatFps,
   formatShortDuration,
   formatTimecode,
@@ -164,6 +165,7 @@ export function createApp(deps: UiDeps): AppHandle {
     statusLine: must<HTMLElement>(doc, 'status-line'),
     scrub: must<HTMLInputElement>(doc, 'scrub'),
     timeCurrent: must<HTMLElement>(doc, 'time-current'),
+    frameCount: must<HTMLElement>(doc, 'frame-count'),
     timeTotal: must<HTMLElement>(doc, 'time-total'),
     backSecond: must<HTMLButtonElement>(doc, 'back-second'),
     backFrame: must<HTMLButtonElement>(doc, 'back-frame'),
@@ -421,6 +423,8 @@ export function createApp(deps: UiDeps): AppHandle {
     renderRange();
     renderCrop();
     renderPlanSummary();
+    // A frame table arriving or being dropped changes what the clock reads.
+    if (!scrubbing) renderClock(queuedSeek ?? video.currentTime);
   }
 
   function renderSkipUnit(): void {
@@ -453,6 +457,25 @@ export function createApp(deps: UiDeps): AppHandle {
   function timeline(): FrameTimeline {
     if (frameTable && fpsSource === 'file') return frameTable;
     return gridTimeline(settings.fps, clipDuration());
+  }
+
+  /**
+   * When the frame on show at `time` starts: what the clock reads for it.
+   * Seeks go to the middle of a frame, so the playhead itself is half a frame
+   * later than the frame's own time.
+   */
+  function frameTimeAt(time: number): number {
+    const line = timeline();
+    return Math.max(0, line.startOf(line.indexAt(time)));
+  }
+
+  /** The clock and frame counter for the frame on show at `time`. */
+  function renderClock(time: number): void {
+    const line = timeline();
+    const index = line.indexAt(time);
+    el.timeCurrent.textContent = formatTimecode(Math.max(0, line.startOf(index)));
+    el.frameCount.hidden = clipDuration() <= 0;
+    el.frameCount.textContent = `frame ${index + 1} / ${line.count}`;
   }
 
   /** Roughly how long one every-frame run lasts, at the frame rate shown. */
@@ -516,9 +539,13 @@ export function createApp(deps: UiDeps): AppHandle {
   }
 
   function renderRange(): void {
-    el.rangeStartTime.textContent = formatTimecode(settings.rangeStart);
+    el.rangeStartTime.textContent = formatTimecode(frameTimeAt(settings.rangeStart));
     const hasEnd = settings.rangeEnd > 0;
-    el.rangeEndTime.textContent = hasEnd ? formatTimecode(settings.rangeEnd) : 'End of clip';
+    // The end names the last frame the range takes in, as the clock showed it.
+    const line = timeline();
+    el.rangeEndTime.textContent = hasEnd
+      ? formatTimecode(Math.max(0, line.startOf(indexBefore(line, settings.rangeEnd))))
+      : 'End of clip';
     el.rangeReset.hidden = settings.rangeStart === 0 && !hasEnd;
     el.rangeEndBtn.classList.toggle('is-invalid', !isRangeValid());
   }
@@ -755,7 +782,9 @@ export function createApp(deps: UiDeps): AppHandle {
 
   on(video, 'loadedmetadata', () => {
     el.scrub.max = String(Math.max(0.001, video.duration || 0));
-    el.timeTotal.textContent = formatShortDuration(video.duration || 0);
+    // To the millisecond, like the clock beside it: rounded to whole seconds a
+    // 6.5 s clip read 0:07, which no frame of it ever reaches.
+    el.timeTotal.textContent = formatTimecode(video.duration || 0);
     el.videoMeta.textContent = `${video.videoWidth}×${video.videoHeight} · ${formatShortDuration(
       video.duration || 0,
     )}`;
@@ -770,7 +799,7 @@ export function createApp(deps: UiDeps): AppHandle {
 
   on(video, 'timeupdate', () => {
     if (scrubbing) return;
-    el.timeCurrent.textContent = formatTimecode(video.currentTime);
+    renderClock(video.currentTime);
     el.scrub.value = String(video.currentTime);
   });
 
@@ -795,7 +824,7 @@ export function createApp(deps: UiDeps): AppHandle {
     const value = clamp(next, 0, max);
     queuedSeek = null;
     video.currentTime = value;
-    el.timeCurrent.textContent = formatTimecode(value);
+    renderClock(value);
     el.scrub.value = String(value);
   }
 
@@ -813,7 +842,7 @@ export function createApp(deps: UiDeps): AppHandle {
     }
     const max = Number.isFinite(video.duration) ? video.duration : 0;
     queuedSeek = clamp(next, 0, max);
-    el.timeCurrent.textContent = formatTimecode(queuedSeek);
+    renderClock(queuedSeek);
   }
 
   on(video, 'seeked', () => {
@@ -856,13 +885,28 @@ export function createApp(deps: UiDeps): AppHandle {
   });
 
   /**
+   * Go to `target` unless it is the frame already on screen: a step past the
+   * first or last frame. Seeking anyway changes nothing on most browsers, but
+   * Chrome, sent into the last frame again, jumps the playhead to the very end
+   * of the clip and reports the video ended.
+   */
+  function stepTo(line: FrameTimeline, target: number): void {
+    if (!video.seeking && line.indexAt(target) === line.indexAt(video.currentTime)) {
+      renderClock(video.currentTime);
+      return;
+    }
+    setTime(target);
+  }
+
+  /**
    * A whole second lands on the centre of the frame it reaches, like a frame
    * step does. Adding a second to a centre at 29.97 fps moves 3% of a frame
    * off it each time, so repeated taps would otherwise creep onto a boundary.
    */
   function skip(direction: -1 | 1): void {
     const line = timeline();
-    setTime(
+    stepTo(
+      line,
       skipUnit === 'frames'
         ? stepFrames(line, video.currentTime, direction * SKIP_FRAMES)
         : snapToFrame(line, clamp(video.currentTime + direction, 0, clipDuration())),
@@ -880,7 +924,8 @@ export function createApp(deps: UiDeps): AppHandle {
   });
   function stepFrame(direction: -1 | 1): void {
     if (clipDuration() <= 0) return;
-    setTime(stepFrames(timeline(), video.currentTime, direction));
+    const line = timeline();
+    stepTo(line, stepFrames(line, video.currentTime, direction));
   }
   on(el.backFrame, 'click', () => stepFrame(-1));
   on(el.fwdFrame, 'click', () => stepFrame(1));
@@ -943,6 +988,7 @@ export function createApp(deps: UiDeps): AppHandle {
 
   function toFrame(
     time: number,
+    frameTime: number,
     blob: Blob,
     width: number,
     height: number,
@@ -953,6 +999,7 @@ export function createApp(deps: UiDeps): AppHandle {
     return {
       id: store.nextId(),
       time,
+      frameTime,
       blob,
       url: deps.createObjectURL(thumb ?? blob),
       width,
@@ -969,7 +1016,7 @@ export function createApp(deps: UiDeps): AppHandle {
     return frameFileName({
       base: baseName,
       index: index + 1,
-      time: frame.time,
+      time: frame.frameTime,
       ext: frame.ext,
       total,
     });
@@ -1077,10 +1124,11 @@ export function createApp(deps: UiDeps): AppHandle {
     try {
       const renderer = makeRenderer(settings.maxEdge, THUMB_MAX_EDGE);
       const { blob, size, sharpness, thumb } = await renderer.render(video);
+      const frameTime = frameTimeAt(candidate.time);
       const added = store.add(
-        toFrame(candidate.time, blob, size.width, size.height, candidate.signature, sharpness, thumb),
+        toFrame(candidate.time, frameTime, blob, size.width, size.height, candidate.signature, sharpness, thumb),
       );
-      toast(added ? `Grabbed ${formatTimecode(candidate.time)}` : 'Frame limit reached');
+      toast(added ? `Grabbed ${formatTimecode(frameTime)}` : 'Frame limit reached');
     } catch (error) {
       toast(error instanceof Error ? error.message : 'Could not grab that frame');
     } finally {
@@ -1093,8 +1141,9 @@ export function createApp(deps: UiDeps): AppHandle {
   });
 
   on(el.rangeStartBtn, 'click', () => {
-    const duration = Number.isFinite(video.duration) ? video.duration : 0;
-    settings.rangeStart = clamp(video.currentTime, 0, duration);
+    // The frame on show, by its middle: a playhead the scrubber left exactly
+    // on a frame's edge would otherwise read as the frame before it.
+    settings.rangeStart = snapToFrame(timeline(), clamp(video.currentTime, 0, clipDuration()));
     if (settings.mode === 'every-frame') {
       // The end follows the start, so moving the start never leaves a range
       // too long to capture or a stale end from an earlier position.
@@ -1104,7 +1153,7 @@ export function createApp(deps: UiDeps): AppHandle {
   });
 
   on(el.rangeEndBtn, 'click', () => {
-    settings.rangeEnd = clamp(video.currentTime, 0, Number.isFinite(video.duration) ? video.duration : 0);
+    settings.rangeEnd = snapToFrame(timeline(), clamp(video.currentTime, 0, clipDuration()));
     if (enforceEveryFrameLimit()) toastLimited();
     renderSettings();
   });
@@ -1154,6 +1203,7 @@ export function createApp(deps: UiDeps): AppHandle {
 
     try {
       const renderer = makeRenderer(settings.maxEdge, THUMB_MAX_EDGE);
+      const line = timeline();
       const pending: Frame[] = [];
       const result = await extractFrames({
         video,
@@ -1174,6 +1224,7 @@ export function createApp(deps: UiDeps): AppHandle {
           pending.push(
             toFrame(
               captured.time,
+              Math.max(0, line.startOf(line.indexAt(captured.time))),
               captured.blob,
               captured.size.width,
               captured.size.height,
@@ -1411,8 +1462,8 @@ export function createApp(deps: UiDeps): AppHandle {
     tile.setAttribute(
       'aria-label',
       frame.sharpness === null
-        ? `Frame at ${formatTimecode(frame.time)}`
-        : `Frame at ${formatTimecode(frame.time)}, sharpness ${frame.sharpness} of 100`,
+        ? `Frame at ${formatTimecode(frame.frameTime)}`
+        : `Frame at ${formatTimecode(frame.frameTime)}, sharpness ${frame.sharpness} of 100`,
     );
 
     const img = doc.createElement('img');
@@ -1424,7 +1475,7 @@ export function createApp(deps: UiDeps): AppHandle {
 
     const time = doc.createElement('span');
     time.className = 'tile__time';
-    time.textContent = formatTimecode(frame.time);
+    time.textContent = formatTimecode(frame.frameTime);
 
     const check = doc.createElement('span');
     check.className = 'tile__check';
@@ -1443,7 +1494,7 @@ export function createApp(deps: UiDeps): AppHandle {
     view.type = 'button';
     view.className = 'tile__view';
     view.dataset.view = frame.id;
-    view.setAttribute('aria-label', `View frame at ${formatTimecode(frame.time)}`);
+    view.setAttribute('aria-label', `View frame at ${formatTimecode(frame.frameTime)}`);
     view.appendChild(buildViewIcon());
 
     item.append(tile, view);
@@ -1601,7 +1652,7 @@ export function createApp(deps: UiDeps): AppHandle {
       el.viewerImg.dataset.id = frame.id;
     }
 
-    el.viewerTitle.textContent = `${formatTimecode(frame.time)} · ${index + 1} of ${frames.length}`;
+    el.viewerTitle.textContent = `${formatTimecode(frame.frameTime)} · ${index + 1} of ${frames.length}`;
     const sharpness = frame.sharpness === null ? '' : ` · sharpness ${frame.sharpness}`;
     el.viewerMeta.textContent =
       `${frame.width}×${frame.height} · ${frame.ext.toUpperCase()} · ${formatBytes(frame.blob.size)}${sharpness}`;
@@ -1655,7 +1706,7 @@ export function createApp(deps: UiDeps): AppHandle {
     if (neighbour) viewerId = neighbour.id;
     else closeViewer();
     store.remove(shown.frame.id);
-    toast(`Deleted ${formatTimecode(shown.frame.time)}`);
+    toast(`Deleted ${formatTimecode(shown.frame.frameTime)}`);
   });
 
   on(el.viewerGoto, 'click', () => {
