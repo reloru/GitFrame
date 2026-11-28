@@ -2544,6 +2544,38 @@ describe('export', () => {
     expect(h.el('toast').textContent).toMatch(/^Saved 3 frames · /);
   });
 
+  it('names each saved frame after the video it came from', async () => {
+    const h = setup({ duration: 10 });
+    await h.loadVideo('Beach Day.mov');
+    stepSecond(h);
+    h.click('grab-btn');
+    await h.app.whenIdle();
+    await h.loadVideo('Dog.mp4');
+    // The test video keeps its playhead across loads; a real one starts again at 0.
+    stepSecond(h, -1);
+    h.click('grab-btn');
+    await h.app.whenIdle();
+    stepSecond(h);
+    stepSecond(h);
+    h.click('grab-btn');
+    await h.app.whenIdle();
+
+    // The gallery keeps the beach frame first, though the dog's first frame is earlier in its clip.
+    expect([...h.el('gallery').querySelectorAll('.tile__time')].map((n) => n.textContent)).toEqual([
+      '0:01.000',
+      '0:00.000',
+      '0:02.000',
+    ]);
+    h.click('download-zip');
+    await h.app.whenIdle();
+    expect(await readZipNames(h.downloads[0]!.blob)).toEqual([
+      'Beach-Day_001_00h00m01s000.jpg',
+      'Dog_002_00h00m00s000.jpg',
+      'Dog_003_00h00m02s000.jpg',
+    ]);
+    expect(h.downloads[0]!.filename).toBe('GitFrame_frames.zip');
+  });
+
   it('numbers archived frames sequentially in time order', async () => {
     const h = setup({ duration: 10 });
     await h.loadVideo();

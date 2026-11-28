@@ -33,6 +33,8 @@ export interface Frame {
   readonly ext: string;
   /** Which video this came from, so one clip's timeline can't collide with another's. */
   readonly videoKey: string;
+  /** That video's file name, made safe for file names: what this frame is saved as. */
+  readonly source: string;
   /** The output settings this was captured with — see `lib/dedupe.ts`. */
   readonly signature: string;
   /** 0–100, higher is sharper (see `lib/sharpness.ts`); `null` if it couldn't be measured. */
@@ -54,6 +56,8 @@ export class FrameStore {
   private selected = new Set<string>();
   private listeners = new Set<StoreListener>();
   private counter = 0;
+  /** Videos in the order their first frame arrived; the gallery keeps each video's frames together. */
+  private videoOrder = new Map<string, number>();
   private readonly revokeUrl: (url: string) => void;
   private readonly maxFrames: number;
 
@@ -119,8 +123,8 @@ export class FrameStore {
       this.revokeUrl(frame.url);
       return false;
     }
-    this.frames.push(frame);
-    this.frames.sort((a, b) => a.time - b.time || a.id.localeCompare(b.id));
+    this.push(frame);
+    this.sort();
     this.emit();
     return true;
   }
@@ -133,14 +137,25 @@ export class FrameStore {
         this.revokeUrl(frame.url);
         continue;
       }
-      this.frames.push(frame);
+      this.push(frame);
       added += 1;
     }
     if (added > 0) {
-      this.frames.sort((a, b) => a.time - b.time || a.id.localeCompare(b.id));
+      this.sort();
       this.emit();
     }
     return added;
+  }
+
+  private push(frame: Frame): void {
+    if (!this.videoOrder.has(frame.videoKey)) this.videoOrder.set(frame.videoKey, this.videoOrder.size);
+    this.frames.push(frame);
+  }
+
+  /** One video's frames together, videos in the order they were first grabbed from, each in time order. */
+  private sort(): void {
+    const order = (frame: Frame): number => this.videoOrder.get(frame.videoKey) ?? 0;
+    this.frames.sort((a, b) => order(a) - order(b) || a.time - b.time || a.id.localeCompare(b.id));
   }
 
   get(id: string): Frame | undefined {
@@ -181,6 +196,7 @@ export class FrameStore {
     if (this.frames.length === 0) return;
     for (const frame of this.frames) this.revokeUrl(frame.url);
     this.frames = [];
+    this.videoOrder.clear();
     this.selected.clear();
     this.emit();
   }
