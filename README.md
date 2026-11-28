@@ -43,7 +43,8 @@ The mobile requirements drove most of the design:
 
 ## Features
 
-- Frame-accurate stepping (±1 frame, ±1 second or ±6 frames). For MP4 and MOV
+- Frame-accurate stepping: ±1 frame, and ±6 or ±3 frames on the outer buttons
+  (6 by default; the choice holds when you switch videos). For MP4 and MOV
   files the steps follow the time the file records for every frame, so a
   variable-rate phone clip, a screen recording that holds still, or a video
   track that starts after its audio steps one real frame at a time. Other
@@ -52,8 +53,10 @@ The mobile requirements drove most of the design:
   so no frame is skipped or shown twice
 - The clock shows when the frame on screen starts (frame 2 at 30 fps reads
   0:00.033), next to a frame counter, so the last frame reads "frame 300 / 300"
-  even though it starts one frame before the clip's end time. Grabbed frames
-  are labelled and named by the same time
+  even though it starts one frame before the clip's end time. A small green
+  check beside the counter means that frame is already in the gallery. Grabbed
+  frames are labelled and named by the same time, and the viewer shows each
+  one's frame number
 - Grab the current frame, or batch-extract every N seconds, N frames total, or
   every frame in a range
 - Duplicate grabs are flagged before they land: a frame already in the gallery

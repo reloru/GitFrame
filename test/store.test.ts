@@ -12,6 +12,8 @@ function makeFrame(
     id: store.nextId(),
     time,
     frameTime: time,
+    frameIndex: 0,
+    frameCount: 1,
     blob: new Blob([new Uint8Array(size)]),
     url: `blob:${time}`,
     width: 100,

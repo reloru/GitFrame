@@ -331,6 +331,31 @@ main {
   display: none;
 }
 
+.scrub__frameinfo {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Takes its space even when off, so the counter beside it never shifts. */
+.scrub__in-gallery {
+  visibility: hidden;
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #04130d;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.scrub__in-gallery.is-on {
+  visibility: visible;
+}
+
 /*
  * Range inputs: the native thumb is ~12px, which is unusable with a thumb.
  * These are 30px on a 12px track, inside a 48px touch row.
@@ -387,6 +412,11 @@ main {
 .transport {
   display: flex;
   gap: 8px;
+  /*
+   * The scrubber's 48px touch row reaches 18px below its track. This keeps a
+   * thumb reaching for these buttons from landing on the scrubber instead.
+   */
+  margin-top: 14px;
 }
 
 /* ------------------------------------------------------------------ */

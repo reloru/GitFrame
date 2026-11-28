@@ -76,8 +76,8 @@ const FPS_HINTS = {
  * is far inside a frame at 240 fps.
  */
 const FRAME_TIME_MATCH_SECONDS = 0.00025;
-/** Frames moved by the outer transport buttons in frame-skip mode. */
-const SKIP_FRAMES = 6;
+/** What the outer transport buttons can be set to move, in frames. */
+type SkipFrames = 3 | 6;
 /** Longest edge of a gallery tile's thumbnail: a two-column tile at 3x is under 600px wide. */
 const THUMB_MAX_EDGE = 512;
 /** How long "Clear all" stays armed for its confirming second tap. */
@@ -102,6 +102,9 @@ const DUPLICATE_CONFIRM_MS = 4200;
  * judgement call, not a measured threshold.
  */
 const DUPLICATE_ARM_DELAY_MS = 300;
+
+/** Where a captured frame sits in its clip. */
+type FramePosition = Pick<Frame, 'frameTime' | 'frameIndex' | 'frameCount'>;
 
 export type ShareOutcome = 'shared' | 'cancelled' | 'unsupported';
 
@@ -168,17 +171,18 @@ export function createApp(deps: UiDeps): AppHandle {
     scrub: must<HTMLInputElement>(doc, 'scrub'),
     timeCurrent: must<HTMLElement>(doc, 'time-current'),
     frameCount: must<HTMLElement>(doc, 'frame-count'),
+    inGallery: must<HTMLElement>(doc, 'in-gallery'),
     timeTotal: must<HTMLElement>(doc, 'time-total'),
-    backSecond: must<HTMLButtonElement>(doc, 'back-second'),
+    backSkip: must<HTMLButtonElement>(doc, 'back-skip'),
     backFrame: must<HTMLButtonElement>(doc, 'back-frame'),
     playToggle: must<HTMLButtonElement>(doc, 'play-toggle'),
     playIcon: must<HTMLElement>(doc, 'play-icon'),
     fwdFrame: must<HTMLButtonElement>(doc, 'fwd-frame'),
-    fwdSecond: must<HTMLButtonElement>(doc, 'fwd-second'),
+    fwdSkip: must<HTMLButtonElement>(doc, 'fwd-skip'),
     backSkipLabel: must<HTMLElement>(doc, 'back-skip-label'),
     fwdSkipLabel: must<HTMLElement>(doc, 'fwd-skip-label'),
-    skipSeconds: must<HTMLButtonElement>(doc, 'skip-seconds'),
-    skipFrames: must<HTMLButtonElement>(doc, 'skip-frames'),
+    skip3: must<HTMLButtonElement>(doc, 'skip-3'),
+    skip6: must<HTMLButtonElement>(doc, 'skip-6'),
     grabBtn: must<HTMLButtonElement>(doc, 'grab-btn'),
     rangeStartBtn: must<HTMLButtonElement>(doc, 'range-start-btn'),
     rangeEndBtn: must<HTMLButtonElement>(doc, 'range-end-btn'),
@@ -281,8 +285,8 @@ export function createApp(deps: UiDeps): AppHandle {
    * file says, and Chromium drops it (see `FrameTiming.trimmed`).
    */
   let trimmedTable: FrameTimeline | null = null;
-  /** What the outer transport buttons move by; per session, reset with each video. */
-  let skipUnit: 'seconds' | 'frames' = 'seconds';
+  /** What the outer transport buttons move by. Kept for the session, across videos. */
+  let skipFrames: SkipFrames = 6;
 
   const now = deps.now ?? (() => performance.now());
   const timers: TimerLike = deps.timers ?? {
@@ -435,16 +439,13 @@ export function createApp(deps: UiDeps): AppHandle {
   }
 
   function renderSkipUnit(): void {
-    const frames = skipUnit === 'frames';
-    const unit = frames ? `${SKIP_FRAMES}f` : '1s';
-    el.backSkipLabel.textContent = `−${unit}`;
-    el.fwdSkipLabel.textContent = `+${unit}`;
-    const spoken = frames ? `${SKIP_FRAMES} frames` : 'one second';
-    el.backSecond.setAttribute('aria-label', `Back ${spoken}`);
-    el.fwdSecond.setAttribute('aria-label', `Forward ${spoken}`);
+    el.backSkipLabel.textContent = `−${skipFrames}f`;
+    el.fwdSkipLabel.textContent = `+${skipFrames}f`;
+    el.backSkip.setAttribute('aria-label', `Back ${skipFrames} frames`);
+    el.fwdSkip.setAttribute('aria-label', `Forward ${skipFrames} frames`);
     for (const [button, active] of [
-      [el.skipSeconds, !frames],
-      [el.skipFrames, frames],
+      [el.skip3, skipFrames === 3],
+      [el.skip6, skipFrames === 6],
     ] as const) {
       button.classList.toggle('is-active', active);
       button.setAttribute('aria-checked', active ? 'true' : 'false');
@@ -476,13 +477,27 @@ export function createApp(deps: UiDeps): AppHandle {
     return Math.max(0, line.startOf(line.indexAt(time)));
   }
 
-  /** The clock and frame counter for the frame on show at `time`. */
-  function renderClock(time: number): void {
-    const line = timeline();
+  /** Where the frame on show at `time` sits in the clip, as a capture records it. */
+  function positionAt(line: FrameTimeline, time: number): FramePosition {
     const index = line.indexAt(time);
-    el.timeCurrent.textContent = formatTimecode(Math.max(0, line.startOf(index)));
-    el.frameCount.hidden = clipDuration() <= 0;
-    el.frameCount.textContent = `frame ${index + 1} / ${line.count}`;
+    return { frameTime: Math.max(0, line.startOf(index)), frameIndex: index, frameCount: line.count };
+  }
+
+  /**
+   * The clock, the frame counter, and the mark beside the counter that says
+   * the frame on show is already in the gallery (at any output settings).
+   * Checking is a pass over at most a few hundred frames.
+   */
+  function renderClock(time: number): void {
+    const at = positionAt(timeline(), time);
+    el.timeCurrent.textContent = formatTimecode(at.frameTime);
+    const loaded = clipDuration() > 0;
+    el.frameCount.hidden = !loaded;
+    el.frameCount.textContent = `frame ${at.frameIndex + 1} / ${at.frameCount}`;
+    const inGallery =
+      loaded && videoKey !== '' && store.findDuplicate({ videoKey, frameTime: at.frameTime, signature: '' }) !== null;
+    el.inGallery.classList.toggle('is-on', inGallery);
+    el.inGallery.setAttribute('aria-hidden', inGallery ? 'false' : 'true');
   }
 
   /** Roughly how long one every-frame run lasts, at the frame rate shown. */
@@ -722,7 +737,6 @@ export function createApp(deps: UiDeps): AppHandle {
     sourceUrl = deps.createObjectURL(file);
     baseName = sanitizeBaseName(file.name);
     videoKey = videoKeyFor(file);
-    skipUnit = 'seconds';
     frameTable = null;
     trimmedTable = null;
     // A new source starts with a fresh decoder.
@@ -1021,30 +1035,22 @@ export function createApp(deps: UiDeps): AppHandle {
     setTime(target);
   }
 
-  /**
-   * A whole second lands on the centre of the frame it reaches, like a frame
-   * step does. Adding a second to a centre at 29.97 fps moves 3% of a frame
-   * off it each time, so repeated taps would otherwise creep onto a boundary.
-   */
   function skip(direction: -1 | 1): void {
+    if (clipDuration() <= 0) return;
     const line = timeline();
-    stepTo(
-      line,
-      skipUnit === 'frames'
-        ? stepFrames(line, video.currentTime, direction * SKIP_FRAMES)
-        : snapToFrame(line, clamp(video.currentTime + direction, 0, clipDuration())),
-    );
+    stepTo(line, stepFrames(line, video.currentTime, direction * skipFrames));
   }
-  on(el.backSecond, 'click', () => whenAwake(() => skip(-1)));
-  on(el.fwdSecond, 'click', () => whenAwake(() => skip(1)));
-  on(el.skipSeconds, 'click', () => {
-    skipUnit = 'seconds';
-    renderSkipUnit();
-  });
-  on(el.skipFrames, 'click', () => {
-    skipUnit = 'frames';
-    renderSkipUnit();
-  });
+  on(el.backSkip, 'click', () => whenAwake(() => skip(-1)));
+  on(el.fwdSkip, 'click', () => whenAwake(() => skip(1)));
+  for (const [button, frames] of [
+    [el.skip3, 3],
+    [el.skip6, 6],
+  ] as const) {
+    on(button, 'click', () => {
+      skipFrames = frames;
+      renderSkipUnit();
+    });
+  }
   function stepFrame(direction: -1 | 1): void {
     if (clipDuration() <= 0) return;
     const line = timeline();
@@ -1116,7 +1122,7 @@ export function createApp(deps: UiDeps): AppHandle {
 
   function toFrame(
     time: number,
-    frameTime: number,
+    at: FramePosition,
     blob: Blob,
     width: number,
     height: number,
@@ -1127,7 +1133,9 @@ export function createApp(deps: UiDeps): AppHandle {
     return {
       id: store.nextId(),
       time,
-      frameTime,
+      frameTime: at.frameTime,
+      frameIndex: at.frameIndex,
+      frameCount: at.frameCount,
       blob,
       url: deps.createObjectURL(thumb ?? blob),
       width,
@@ -1225,6 +1233,7 @@ export function createApp(deps: UiDeps): AppHandle {
     }
 
     const playhead = video.currentTime;
+    const at = positionAt(timeline(), playhead);
     const candidate = currentGrab();
     // A second tap only confirms the grab it was armed for. Step to another frame
     // or change a setting in between and this is a different frame, which falls
@@ -1254,7 +1263,7 @@ export function createApp(deps: UiDeps): AppHandle {
       const renderer = makeRenderer(settings.maxEdge, THUMB_MAX_EDGE);
       const { blob, size, sharpness, thumb } = await renderer.render(video);
       const added = store.add(
-        toFrame(playhead, candidate.frameTime, blob, size.width, size.height, candidate.signature, sharpness, thumb),
+        toFrame(playhead, at, blob, size.width, size.height, candidate.signature, sharpness, thumb),
       );
       toast(added ? `Grabbed ${formatTimecode(candidate.frameTime)}` : 'Frame limit reached');
     } catch (error) {
@@ -1366,7 +1375,7 @@ export function createApp(deps: UiDeps): AppHandle {
           pending.push(
             toFrame(
               captured.time,
-              frameTimeOf(captured.time),
+              positionAt(line, captured.time),
               captured.blob,
               captured.size.width,
               captured.size.height,
@@ -1838,10 +1847,11 @@ export function createApp(deps: UiDeps): AppHandle {
       el.viewerImg.dataset.id = frame.id;
     }
 
-    el.viewerTitle.textContent = `${formatTimecode(frame.frameTime)} · ${index + 1} of ${frames.length}`;
+    el.viewerTitle.textContent = `${formatTimecode(frame.frameTime)} · frame ${frame.frameIndex + 1} / ${frame.frameCount}`;
     const sharpness = frame.sharpness === null ? '' : ` · sharpness ${frame.sharpness}`;
     el.viewerMeta.textContent =
-      `${frame.width}×${frame.height} · ${frame.ext.toUpperCase()} · ${formatBytes(frame.blob.size)}${sharpness}`;
+      `${index + 1} of ${frames.length} in the gallery · ${frame.width}×${frame.height} · ` +
+      `${frame.ext.toUpperCase()} · ${formatBytes(frame.blob.size)}${sharpness}`;
     el.viewerPrev.disabled = index === 0;
     el.viewerNext.disabled = index === frames.length - 1;
     const isSelected = store.isSelected(frame.id);
