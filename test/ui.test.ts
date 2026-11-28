@@ -65,6 +65,8 @@ function setup(
     timers?: ManualTimers;
     readFrameTiming?: UiDeps['readFrameTiming'];
     keepAwake?: UiDeps['keepAwake'];
+    now?: UiDeps['now'];
+    yieldToUi?: UiDeps['yieldToUi'];
   } = {},
 ): Harness {
   mountMarkup(document);
@@ -85,7 +87,9 @@ function setup(
     revokeObjectURL: (url) => revoked.push(url),
     triggerDownload: (blob, filename) => downloads.push({ blob, filename }),
     createCanvas: () => canvas,
-    yieldToUi: () => Promise.resolve(),
+    yieldToUi: options.yieldToUi ?? (() => Promise.resolve()),
+    // A clock that stands still unless a test moves it, so run times read 0.0 s.
+    now: options.now ?? (() => 0),
     ...(options.timers ? { timers: options.timers } : {}),
     ...(options.readFrameTiming ? { readFrameTiming: options.readFrameTiming } : {}),
     ...(options.keepAwake ? { keepAwake: options.keepAwake } : {}),
@@ -1638,7 +1642,7 @@ describe('batch extraction', () => {
     await h.app.whenIdle();
 
     expect(h.app.store.count).toBe(5);
-    expect(h.el('toast').textContent).toBe('Extracted 5 frames');
+    expect(h.el('toast').textContent).toBe('Extracted 5 frames in 0.0 s');
     expect(h.el('progress-overlay').hidden).toBe(true);
     expect(h.el<HTMLButtonElement>('auto-btn').disabled).toBe(false);
   });
@@ -1654,6 +1658,45 @@ describe('batch extraction', () => {
 
     await h.app.whenIdle();
     expect(h.el('progress-bar').style.width).toBe('100%');
+  });
+
+  it('times the run, and keeps the last run\'s time under the button', async () => {
+    let clock = 0;
+    const h = setup({
+      duration: 10,
+      now: () => clock,
+      // The extractor hands control back once per frame; each frame takes 100 ms here.
+      yieldToUi: () => {
+        clock += 100;
+        return Promise.resolve();
+      },
+    });
+    await h.loadVideo();
+    expect(h.el('last-run').hidden).toBe(true);
+    h.click('interval-plus'); // every 2 s: 5 frames
+    h.click('auto-btn');
+    await h.app.whenIdle();
+    expect(h.el('toast').textContent).toBe('Extracted 5 frames in 0.5 s');
+    expect(h.el('last-run').hidden).toBe(false);
+    expect(h.el('last-run').textContent).toBe('Last run: 5 frames in 0.5 s · 100\u00a0ms per frame');
+  });
+
+  it('shows the time so far while it runs, and says when a run was stopped', async () => {
+    let clock = 0;
+    const h = setup({ duration: 60, stall: false, now: () => clock });
+    await h.loadVideo();
+    const detail = h.el('progress-detail');
+    const seen: string[] = [];
+    new MutationObserver(() => seen.push(detail.textContent ?? '')).observe(detail, { childList: true, characterData: true, subtree: true });
+    h.el<HTMLVideoElement>('video').addEventListener('seeked', () => {
+      clock += 250;
+      if (h.app.store.count === 0 && seen.length >= 3) h.click('cancel-btn');
+    });
+    h.click('auto-btn');
+    await h.app.whenIdle();
+    await tick();
+    expect(seen.some((text) => /^\d+ of \d+ · \d+\.\d s$/.test(text))).toBe(true);
+    expect(h.el('last-run').textContent).toMatch(/^Last run: stopped after \d+ frames, \d+\.\d s · \d+\u00a0ms per frame$/);
   });
 
   it('restores the playhead afterwards', async () => {
@@ -1702,7 +1745,7 @@ describe('batch extraction', () => {
     h.click('auto-btn');
     await h.app.whenIdle();
 
-    expect(h.el('toast').textContent).toBe('Got 4, skipped 1');
+    expect(h.el('toast').textContent).toBe('Got 4, skipped 1 in 0.0 s');
     expect(h.app.store.count).toBe(4);
   });
 
@@ -1831,7 +1874,7 @@ describe('batch extraction', () => {
     await h.app.whenIdle();
 
     expect(h.app.store.count).toBe(10);
-    expect(h.el('toast').textContent).toBe('Extracted 5 frames · 5 already grabbed');
+    expect(h.el('toast').textContent).toBe('Extracted 5 frames in 0.0 s · 5 already grabbed');
   });
 
   it('runs nothing when every planned time is already grabbed', async () => {
@@ -1862,7 +1905,7 @@ describe('batch extraction', () => {
     await h.app.whenIdle();
 
     expect(h.app.store.count).toBe(10);
-    expect(h.el('toast').textContent).toBe('Extracted 5 frames');
+    expect(h.el('toast').textContent).toBe('Extracted 5 frames in 0.0 s');
   });
 });
 

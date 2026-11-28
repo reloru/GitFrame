@@ -132,6 +132,8 @@ export interface UiDeps {
   readonly keepAwake?: () => Promise<(() => void) | null>;
   /** Reads the frame rate stored in the file; defaults to the MP4/MOV reader. */
   readonly readFrameTiming?: (file: BlobLike) => Promise<FrameTiming | null>;
+  /** Milliseconds from any fixed point, for timing batch runs; defaults to `performance.now`. */
+  readonly now?: () => number;
 }
 
 export interface AppHandle {
@@ -196,6 +198,7 @@ export function createApp(deps: UiDeps): AppHandle {
     countMinus: must<HTMLButtonElement>(doc, 'count-minus'),
     countPlus: must<HTMLButtonElement>(doc, 'count-plus'),
     planSummary: must<HTMLElement>(doc, 'plan-summary'),
+    lastRun: must<HTMLElement>(doc, 'last-run'),
     autoBtn: must<HTMLButtonElement>(doc, 'auto-btn'),
     formatGroup: must<HTMLElement>(doc, 'format-group'),
     qualityField: must<HTMLElement>(doc, 'quality-field'),
@@ -281,6 +284,7 @@ export function createApp(deps: UiDeps): AppHandle {
   /** What the outer transport buttons move by; per session, reset with each video. */
   let skipUnit: 'seconds' | 'frames' = 'seconds';
 
+  const now = deps.now ?? (() => performance.now());
   const timers: TimerLike = deps.timers ?? {
     setTimeout: (handler, ms) => setTimeout(handler, ms),
     clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
@@ -1075,6 +1079,11 @@ export function createApp(deps: UiDeps): AppHandle {
     el.overlay.hidden = false;
   }
 
+  /** Seconds to a tenth, for run times: "26.4 s". */
+  function formatSeconds(ms: number): string {
+    return `${(Math.max(0, ms) / 1000).toFixed(1)} s`;
+  }
+
   function setProgress(done: number, total: number, suffix = ''): void {
     const pct = total > 0 ? Math.round((done / total) * 100) : 0;
     el.progressBar.style.width = `${pct}%`;
@@ -1325,6 +1334,11 @@ export function createApp(deps: UiDeps): AppHandle {
     openOverlay('Extracting frames…');
     setProgress(0, times.length);
     el.autoBtn.disabled = true;
+    // Timed from the progress sheet opening to the frames being in the
+    // gallery, leaving out any time spent held in the background.
+    const startedAt = now();
+    let heldMs = 0;
+    const elapsedMs = (): number => now() - startedAt - heldMs;
     let releaseWake = await acquireWake();
 
     try {
@@ -1340,8 +1354,10 @@ export function createApp(deps: UiDeps): AppHandle {
         isSuspended: isHidden,
         gate: async () => {
           if (!isHidden() && !asleep) return;
+          const heldFrom = now();
           await waitUntilVisible(run.signal);
           await wakeForRun(run.signal);
+          heldMs += now() - heldFrom;
           // The platform drops a wake lock when the page is hidden.
           releaseWake?.();
           releaseWake = await acquireWake();
@@ -1364,20 +1380,30 @@ export function createApp(deps: UiDeps): AppHandle {
           setProgress(
             progress.completed,
             progress.total,
-            progress.failed > 0 ? ` · ${progress.failed} skipped` : '',
+            `${progress.failed > 0 ? ` · ${progress.failed} skipped` : ''} · ${formatSeconds(elapsedMs())}`,
           );
         },
       });
 
       store.addMany(pending);
 
+      const tookMs = elapsedMs();
+      const took = formatSeconds(tookMs);
+      const processed = result.frames.length + result.failures.length;
+      // A no-break space keeps the number and its unit on one line on a narrow phone.
+      const each = processed > 0 ? ` · ${Math.round(tookMs / processed)}\u00a0ms per frame` : '';
+      el.lastRun.hidden = false;
+      el.lastRun.textContent = result.cancelled
+        ? `Last run: stopped after ${processed} frames, ${took}${each}`
+        : `Last run: ${processed} frames in ${took}${each}`;
+
       const alreadyHad = skipped > 0 ? ` · ${skipped} already grabbed` : '';
       if (result.cancelled) {
         toast(`Stopped — kept ${result.frames.length} frames${alreadyHad}`);
       } else if (result.failures.length > 0) {
-        toast(`Got ${result.frames.length}, skipped ${result.failures.length}${alreadyHad}`);
+        toast(`Got ${result.frames.length}, skipped ${result.failures.length} in ${took}${alreadyHad}`);
       } else {
-        toast(`Extracted ${result.frames.length} frames${alreadyHad}`);
+        toast(`Extracted ${result.frames.length} frames in ${took}${alreadyHad}`);
       }
     } catch (error) {
       toast(error instanceof Error ? error.message : 'Extraction failed');
