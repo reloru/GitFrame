@@ -52,6 +52,12 @@ Worker.
 - A step that would land on the frame already on screen does not seek
   (`stepTo`): Chrome jumps to the clip's end and fires `ended` when sent into
   the last frame again.
+- iOS Safari stops painting a paused video while the page is in the
+  background: back in front, seeks don't change the picture and captures are
+  black until it plays. `wake()` in `ui.ts` runs a muted play-and-pause on
+  return (or on the next tap where Safari refuses, e.g. Low Power Mode), and
+  batch runs wait for it (`wakeForRun`). Call `wake()` synchronously inside a
+  tap handler, before any await, or Safari won't count the tap.
 - Behaviour on iOS Safari cannot be tested here. Chromium via Playwright is the
   nearest check; say so when a change depends on Safari specifics.
 - `package.json` overrides `minimatch` to 11.x under

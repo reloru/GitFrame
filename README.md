@@ -77,6 +77,10 @@ The mobile requirements drove most of the design:
 - A batch run holds a screen wake lock where the browser offers one, and if the
   page is sent to the background it waits there and carries on when it is back,
   rather than writing each stalled frame off as skipped.
+- iOS Safari stops drawing a paused video while you're in another app; coming
+  back, the app plays it for an instant, muted, and returns to the same frame,
+  so the picture moves again and grabs aren't black. Where Safari won't allow
+  that (Low Power Mode), your next tap does it, and a batch run asks for a tap.
 - "Clear all" asks for a second tap when more than one frame is at stake —
   frames exist nowhere but in the page.
 

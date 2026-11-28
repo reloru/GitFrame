@@ -721,6 +721,8 @@ export function createApp(deps: UiDeps): AppHandle {
     skipUnit = 'seconds';
     frameTable = null;
     trimmedTable = null;
+    // A new source starts with a fresh decoder.
+    asleep = false;
     // Whatever was armed belonged to the old timeline.
     disarmDuplicate();
     // A trim range and a detected crop are both properties of the clip they
@@ -812,12 +814,99 @@ export function createApp(deps: UiDeps): AppHandle {
   });
 
   on(video, 'play', () => {
+    if (quietPlayback) return;
+    // Real playback wakes the picture as well as the wake-up below does.
+    asleep = false;
     el.playIcon.textContent = '❚❚';
     el.playToggle.setAttribute('aria-label', 'Pause');
   });
   on(video, 'pause', () => {
+    if (quietPlayback) return;
     el.playIcon.textContent = '▶';
     el.playToggle.setAttribute('aria-label', 'Play');
+  });
+
+  /* ---------------------------------------------------------------- */
+  /* Waking the picture after the page was in the background           */
+  /* ---------------------------------------------------------------- */
+
+  /**
+   * True from the page going to the background with a video loaded until the
+   * video has played again. iOS Safari stops painting a paused video while
+   * the page is away: back in the foreground, seeks move the playhead but the
+   * picture stays put, and a capture draws black, until the video plays.
+   */
+  let asleep = false;
+  /** The wake-up in progress, if any. */
+  let waking: Promise<void> | null = null;
+  /** Set while the wake-up's own play and pause run, so the play button doesn't flicker. */
+  let quietPlayback = false;
+  /** The latest position asked for during the wake-up; the playhead goes there after it. */
+  let wantedDuringWake: number | null = null;
+
+  /**
+   * Play the video for a moment, muted, then pause it and put the playhead
+   * back: the same play-and-pause that unfreezes the picture by hand. Muted
+   * because Safari lets a page start muted inline playback on its own, and
+   * plays nothing aloud either way. Where it still refuses (Low Power Mode
+   * blocks even that), the video stays asleep and the next tap on a control
+   * tries again, with a tap's permission. Call it from inside a tap's handler,
+   * not after an await, or that permission is lost.
+   */
+  function wake(): Promise<void> {
+    if (waking) return waking;
+    if (!asleep || !sourceUrl) return Promise.resolve();
+    const at = video.currentTime;
+    const wasMuted = video.muted;
+    wantedDuringWake = null;
+    quietPlayback = true;
+    video.muted = true;
+    let started: Promise<void>;
+    try {
+      started = Promise.resolve(video.play());
+    } catch (error) {
+      started = Promise.reject(error);
+    }
+    const settle = async (awake: boolean): Promise<void> => {
+      if (awake) {
+        video.pause();
+        asleep = false;
+      }
+      video.muted = wasMuted;
+      quietPlayback = false;
+      const target = wantedDuringWake ?? (awake ? at : null);
+      waking = null;
+      wantedDuringWake = null;
+      if (target === null) return;
+      renderClock(target);
+      el.scrub.value = String(target);
+      try {
+        await seekTo(video, target, { timers, timeoutMs: 2000 });
+      } catch {
+        // The playhead is close enough; the next step corrects it.
+      }
+    };
+    const run = started.then(
+      () => settle(true),
+      () => settle(false),
+    );
+    waking = run;
+    return run;
+  }
+
+  /** Do `action` now, or once the video is awake when the page has just come back. */
+  function whenAwake(action: () => void): void {
+    if (!asleep && !waking) {
+      action();
+      return;
+    }
+    void wake().then(action);
+  }
+
+  on(doc, 'visibilitychange', () => {
+    if (!sourceUrl) return;
+    if (isHidden()) asleep = true;
+    else void wake();
   });
 
   /* ---------------------------------------------------------------- */
@@ -831,6 +920,13 @@ export function createApp(deps: UiDeps): AppHandle {
     const max = Number.isFinite(video.duration) ? video.duration : 0;
     const value = clamp(next, 0, max);
     queuedSeek = null;
+    if (waking) {
+      // Seeking now would fight the wake-up's play and pause; it goes here after.
+      wantedDuringWake = value;
+      renderClock(value);
+      el.scrub.value = String(value);
+      return;
+    }
     video.currentTime = value;
     renderClock(value);
     el.scrub.value = String(value);
@@ -844,7 +940,7 @@ export function createApp(deps: UiDeps): AppHandle {
    * taken up the moment the decoder is free.
    */
   function scrubTo(next: number): void {
-    if (!video.seeking) {
+    if (!video.seeking || waking) {
       setTime(next);
       return;
     }
@@ -898,10 +994,12 @@ export function createApp(deps: UiDeps): AppHandle {
 
   on(el.scrub, 'input', () => {
     scrubbing = true;
+    if (asleep) void wake();
     scrubTo(Number(el.scrub.value));
   });
   on(el.scrub, 'change', () => {
     scrubbing = false;
+    if (asleep) void wake();
     setTime(Number(el.scrub.value));
   });
 
@@ -933,8 +1031,8 @@ export function createApp(deps: UiDeps): AppHandle {
         : snapToFrame(line, clamp(video.currentTime + direction, 0, clipDuration())),
     );
   }
-  on(el.backSecond, 'click', () => skip(-1));
-  on(el.fwdSecond, 'click', () => skip(1));
+  on(el.backSecond, 'click', () => whenAwake(() => skip(-1)));
+  on(el.fwdSecond, 'click', () => whenAwake(() => skip(1)));
   on(el.skipSeconds, 'click', () => {
     skipUnit = 'seconds';
     renderSkipUnit();
@@ -948,8 +1046,8 @@ export function createApp(deps: UiDeps): AppHandle {
     const line = timeline();
     stepTo(line, stepFrames(line, video.currentTime, direction));
   }
-  on(el.backFrame, 'click', () => stepFrame(-1));
-  on(el.fwdFrame, 'click', () => stepFrame(1));
+  on(el.backFrame, 'click', () => whenAwake(() => stepFrame(-1)));
+  on(el.fwdFrame, 'click', () => whenAwake(() => stepFrame(1)));
 
   on(el.playToggle, 'click', () => {
     try {
@@ -1158,7 +1256,12 @@ export function createApp(deps: UiDeps): AppHandle {
   }
 
   on(el.grabBtn, 'click', () => {
-    void track(grabCurrentFrame);
+    // Started inside the tap, so Safari lets it play; a frozen picture would capture black.
+    const awake = wake();
+    void track(async () => {
+      await awake;
+      await grabCurrentFrame();
+    });
   });
 
   on(el.rangeStartBtn, 'click', () => {
@@ -1236,8 +1339,9 @@ export function createApp(deps: UiDeps): AppHandle {
         ...(deps.yieldToUi ? { yieldToUi: deps.yieldToUi } : {}),
         isSuspended: isHidden,
         gate: async () => {
-          if (!isHidden()) return;
+          if (!isHidden() && !asleep) return;
           await waitUntilVisible(run.signal);
+          await wakeForRun(run.signal);
           // The platform drops a wake lock when the page is hidden.
           releaseWake?.();
           releaseWake = await acquireWake();
@@ -1292,8 +1396,38 @@ export function createApp(deps: UiDeps): AppHandle {
     }
   }
 
+  /**
+   * Wake the picture before a run goes on after the page was away, so it
+   * doesn't capture black frames. If Safari won't play without a tap, the run
+   * waits for one: a tap anywhere starts the wake-up with a tap's permission.
+   */
+  async function wakeForRun(signal: AbortSignal): Promise<void> {
+    await wake();
+    while (asleep && !signal.aborted) {
+      const label = el.progressLabel.textContent;
+      el.progressLabel.textContent = 'Tap to carry on';
+      await new Promise<void>((resolve) => {
+        const done = (): void => {
+          doc.removeEventListener('click', onTap, true);
+          signal.removeEventListener('abort', done);
+          resolve();
+        };
+        const onTap = (): void => {
+          void wake().then(done);
+        };
+        doc.addEventListener('click', onTap, true);
+        signal.addEventListener('abort', done);
+      });
+      if (!signal.aborted) el.progressLabel.textContent = label;
+    }
+  }
+
   on(el.autoBtn, 'click', () => {
-    void track(runExtraction);
+    const awake = wake();
+    void track(async () => {
+      await awake;
+      await runExtraction();
+    });
   });
 
   /* ---------------------------------------------------------------- */
@@ -1418,7 +1552,11 @@ export function createApp(deps: UiDeps): AppHandle {
   }
 
   on(el.cropDetectBtn, 'click', () => {
-    void track(runDetectCrop);
+    const awake = wake();
+    void track(async () => {
+      await awake;
+      await runDetectCrop();
+    });
   });
 
   on(el.cropClearBtn, 'click', () => {
@@ -1736,6 +1874,7 @@ export function createApp(deps: UiDeps): AppHandle {
     if (!shown) return;
     closeViewer();
     pausePlayback();
+    if (asleep) void wake();
     setTime(shown.frame.time);
     el.video.scrollIntoView?.({ block: 'center' });
   });
