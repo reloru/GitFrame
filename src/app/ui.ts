@@ -1142,6 +1142,7 @@ export function createApp(deps: UiDeps): AppHandle {
       height,
       ext: formatById(settings.formatId).ext,
       videoKey,
+      source: baseName,
       signature,
       sharpness,
     };
@@ -1150,7 +1151,7 @@ export function createApp(deps: UiDeps): AppHandle {
   /** Name a frame by its position in the set being exported. */
   function exportNameFor(frame: Frame, index: number, total: number): string {
     return frameFileName({
-      base: baseName,
+      base: frame.source,
       index: index + 1,
       time: frame.frameTime,
       ext: frame.ext,
@@ -2021,7 +2022,10 @@ export function createApp(deps: UiDeps): AppHandle {
 
       const zip = buildZip(entries);
       const blob = new Blob([zip as unknown as BlobPart], { type: 'application/zip' });
-      deps.triggerDownload(blob, zipFileName(baseName));
+      // Named after the video when every frame came from one; frames from
+      // several videos get a neutral name rather than one of theirs.
+      const sources = new Set(frames.map((frame) => frame.source));
+      deps.triggerDownload(blob, zipFileName(sources.size === 1 ? [...sources][0]! : 'GitFrame'));
       toast(`Saved ${entries.length} frames · ${formatBytes(blob.size)}`);
     } catch (error) {
       toast(error instanceof Error ? error.message : 'Could not build the download');

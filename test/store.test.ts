@@ -20,6 +20,7 @@ function makeFrame(
     height: 50,
     ext: 'jpg',
     videoKey: identity.videoKey ?? 'clip',
+    source: identity.videoKey ?? 'clip',
     signature: identity.signature ?? 'jpeg:0.92:1920:none',
     sharpness: null,
   };
@@ -44,6 +45,19 @@ describe('FrameStore', () => {
     store.add(makeFrame(store, 1));
     store.add(makeFrame(store, 3));
     expect(store.all.map((frame) => frame.time)).toEqual([1, 3, 5]);
+  });
+
+  it('keeps each video\'s frames together, videos in the order first grabbed from', () => {
+    store.add(makeFrame(store, 5, 10, { videoKey: 'beach' }));
+    store.add(makeFrame(store, 1, 10, { videoKey: 'dog' }));
+    store.addMany([makeFrame(store, 2, 10, { videoKey: 'beach' }), makeFrame(store, 9, 10, { videoKey: 'dog' })]);
+    store.add(makeFrame(store, 0, 10, { videoKey: 'cat' }));
+    expect(store.all.map((frame) => `${frame.videoKey}@${frame.time}`)).toEqual(['beach@2', 'beach@5', 'dog@1', 'dog@9', 'cat@0']);
+    // After clearing, the next video grabbed from comes first.
+    store.clear();
+    store.add(makeFrame(store, 3, 10, { videoKey: 'dog' }));
+    store.add(makeFrame(store, 1, 10, { videoKey: 'beach' }));
+    expect(store.all.map((frame) => frame.videoKey)).toEqual(['dog', 'beach']);
   });
 
   it('notifies subscribers and can unsubscribe', () => {
