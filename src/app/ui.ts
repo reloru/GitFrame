@@ -70,10 +70,10 @@ const FPS_HINTS = {
   user: 'set by you',
 } as const;
 /**
- * How far the time the browser gives for a presented frame may sit from the
- * file's time for that frame before the file's frame times are taken not to
- * match this browser's timeline. Browsers report frame times to the
- * microsecond; a quarter of a millisecond is far inside a frame at 240 fps.
+ * How close the time the browser gives for a presented frame must be to a
+ * frame layout's time for that frame to count as evidence for that layout.
+ * Browsers report frame times to the microsecond; a quarter of a millisecond
+ * is far inside a frame at 240 fps.
  */
 const FRAME_TIME_MATCH_SECONDS = 0.00025;
 /** Frames moved by the outer transport buttons in frame-skip mode. */
@@ -268,13 +268,16 @@ export function createApp(deps: UiDeps): AppHandle {
   let fpsVaries = false;
   /**
    * When each frame of the loaded clip starts, read from the file. Used for
-   * stepping and batch runs while the rate is the file's, and dropped for the
-   * clip the first time the browser presents a frame at a time it doesn't
-   * list: browsers can lay a file's frames out differently (one keeps a frame
-   * the edit list starts part-way into, another drops it), and a table that
-   * disagrees with the picture would be worse than an even grid.
+   * stepping, labels and batch runs while the rate is the file's.
    */
   let frameTable: FrameTimeline | null = null;
+  /**
+   * The other way a browser may lay this clip's frames out, while it is still
+   * undecided which one this browser uses. Only a clip whose edit list starts
+   * part-way into a frame has one: Safari shows that cut frame first, as the
+   * file says, and Chromium drops it (see `FrameTiming.trimmed`).
+   */
+  let trimmedTable: FrameTimeline | null = null;
   /** What the outer transport buttons move by; per session, reset with each video. */
   let skipUnit: 'seconds' | 'frames' = 'seconds';
 
@@ -717,6 +720,7 @@ export function createApp(deps: UiDeps): AppHandle {
     videoKey = videoKeyFor(file);
     skipUnit = 'seconds';
     frameTable = null;
+    trimmedTable = null;
     // Whatever was armed belonged to the old timeline.
     disarmDuplicate();
     // A trim range and a detected crop are both properties of the clip they
@@ -759,6 +763,10 @@ export function createApp(deps: UiDeps): AppHandle {
       frameTable =
         timing.starts && timing.starts.length > 0 && Number.isFinite(timing.end)
           ? tableTimeline(timing.starts, timing.end ?? 0)
+          : null;
+      trimmedTable =
+        frameTable && timing.trimmed && timing.trimmed.starts.length > 0
+          ? tableTimeline(timing.trimmed.starts, timing.trimmed.end)
           : null;
       checkPresentedFrame();
     } else {
@@ -859,19 +867,32 @@ export function createApp(deps: UiDeps): AppHandle {
    */
   function checkPresentedFrame(): void {
     const table = frameTable;
-    if (!table || typeof video.requestVideoFrameCallback !== 'function') return;
+    const trimmed = trimmedTable;
+    if (!table || !trimmed || typeof video.requestVideoFrameCallback !== 'function') return;
     try {
       video.requestVideoFrameCallback((_now, metadata) => {
         const mediaTime = metadata?.mediaTime;
-        if (frameTable !== table || typeof mediaTime !== 'number') return;
+        if (frameTable !== table || trimmedTable !== trimmed || typeof mediaTime !== 'number') return;
         if (!video.paused || video.seeking) return;
-        const expected = table.startOf(table.indexAt(video.currentTime));
-        if (Math.abs(mediaTime - expected) <= FRAME_TIME_MATCH_SECONDS) return;
-        frameTable = null;
-        renderSettings();
+        const at = video.currentTime;
+        const fileStart = table.startOf(table.indexAt(at));
+        // The cut frame itself: both layouts show a first frame from 0.
+        if (fileStart < 0) return;
+        const matchesFile = Math.abs(mediaTime - fileStart) <= FRAME_TIME_MATCH_SECONDS;
+        const matchesTrimmed =
+          Math.abs(mediaTime - trimmed.startOf(trimmed.indexAt(at))) <= FRAME_TIME_MATCH_SECONDS;
+        // Only a time that fits exactly one layout settles it. Anything else
+        // (a browser that reports some other time) is no evidence either way,
+        // and the file's own layout stands.
+        if (matchesFile === matchesTrimmed) return;
+        trimmedTable = null;
+        if (matchesTrimmed) {
+          frameTable = trimmed;
+          renderSettings();
+        }
       });
     } catch {
-      // No presented-frame callbacks: the table stays as read.
+      // No presented-frame callbacks: the file's layout stands.
     }
   }
 
@@ -1085,9 +1106,9 @@ export function createApp(deps: UiDeps): AppHandle {
     }, DUPLICATE_CONFIRM_MS);
   }
 
-  /** What the current settings and playhead would capture. */
+  /** What the current settings and the frame on screen would capture. */
   function currentGrab(): GrabIdentity {
-    return { videoKey, time: video.currentTime, signature: outputSignature(settings) };
+    return { videoKey, frameTime: frameTimeAt(video.currentTime), signature: outputSignature(settings) };
   }
 
   async function grabCurrentFrame(): Promise<void> {
@@ -1096,8 +1117,9 @@ export function createApp(deps: UiDeps): AppHandle {
       return;
     }
 
+    const playhead = video.currentTime;
     const candidate = currentGrab();
-    // A second tap only confirms the grab it was armed for. Nudge the playhead
+    // A second tap only confirms the grab it was armed for. Step to another frame
     // or change a setting in between and this is a different frame, which falls
     // through to its own duplicate check.
     const armed = armedDuplicate;
@@ -1124,11 +1146,10 @@ export function createApp(deps: UiDeps): AppHandle {
     try {
       const renderer = makeRenderer(settings.maxEdge, THUMB_MAX_EDGE);
       const { blob, size, sharpness, thumb } = await renderer.render(video);
-      const frameTime = frameTimeAt(candidate.time);
       const added = store.add(
-        toFrame(candidate.time, frameTime, blob, size.width, size.height, candidate.signature, sharpness, thumb),
+        toFrame(playhead, candidate.frameTime, blob, size.width, size.height, candidate.signature, sharpness, thumb),
       );
-      toast(added ? `Grabbed ${formatTimecode(frameTime)}` : 'Frame limit reached');
+      toast(added ? `Grabbed ${formatTimecode(candidate.frameTime)}` : 'Frame limit reached');
     } catch (error) {
       toast(error instanceof Error ? error.message : 'Could not grab that frame');
     } finally {
@@ -1180,8 +1201,10 @@ export function createApp(deps: UiDeps): AppHandle {
     // those are captured rather than skipped; the single-frame path warns about
     // them instead, where one extra tap is a fair price for the choice.
     const signature = outputSignature(settings);
+    const line = timeline();
+    const frameTimeOf = (time: number): number => Math.max(0, line.startOf(line.indexAt(time)));
     const times = plan.times.filter(
-      (time) => store.findDuplicate({ videoKey, time, signature })?.kind !== 'exact',
+      (time) => store.findDuplicate({ videoKey, frameTime: frameTimeOf(time), signature })?.kind !== 'exact',
     );
     const skipped = plan.times.length - times.length;
     if (times.length === 0) {
@@ -1203,7 +1226,6 @@ export function createApp(deps: UiDeps): AppHandle {
 
     try {
       const renderer = makeRenderer(settings.maxEdge, THUMB_MAX_EDGE);
-      const line = timeline();
       const pending: Frame[] = [];
       const result = await extractFrames({
         video,
@@ -1224,7 +1246,7 @@ export function createApp(deps: UiDeps): AppHandle {
           pending.push(
             toFrame(
               captured.time,
-              Math.max(0, line.startOf(line.indexAt(captured.time))),
+              frameTimeOf(captured.time),
               captured.blob,
               captured.size.width,
               captured.size.height,

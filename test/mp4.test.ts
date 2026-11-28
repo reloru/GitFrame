@@ -215,6 +215,20 @@ describe('readFrameTiming', () => {
       expect(await startsOf(movie({ timescale: 20, durations: [[3, 2]], edits: [[0, 1]] }))).toEqual(close([-0.05, 0.05, 0.15]));
     });
 
+    it('also lays out a cut first frame the way Chromium does: dropped, with the next frame starting the timeline', async () => {
+      const timing = await readFrameTiming(fakeFile(movie({ timescale: 20, durations: [[3, 2]], edits: [[0, 1]] })));
+      expect(Array.from(timing!.trimmed!.starts)).toEqual(close([0, 0.1]));
+      expect(timing!.trimmed!.end).toBeCloseTo(0.2, 9);
+      // Behind an empty edit, the next frame starts where the delay ends.
+      const delayed = await readFrameTiming(fakeFile(movie({ timescale: 20, durations: [[3, 2]], edits: [[100, -1], [0, 1]] })));
+      expect(Array.from(delayed!.trimmed!.starts)).toEqual(close([0.1, 0.2]));
+    });
+
+    it('gives no second layout when the edit starts on a frame, or leaves only the cut frame', async () => {
+      expect((await readFrameTiming(fakeFile(movie({ ...reordered, edits: [[400, 1]] }))))?.trimmed).toBeUndefined();
+      expect((await readFrameTiming(fakeFile(movie({ timescale: 20, durations: [[1, 2]], edits: [[0, 1]] }))))?.trimmed).toBeUndefined();
+    });
+
     it('keeps a repeated timestamp once', async () => {
       const offsets: Array<[number, number]> = [[2, 0], [1, -1]];
       expect(await startsOf(movie({ timescale: 10, durations: [[3, 1]], offsets }))).toEqual(close([0, 0.1]));
@@ -318,6 +332,17 @@ describe('readFrameTiming', () => {
       expect(timing!.starts![0]).toBeCloseTo(0.05, 9);
       for (let i = 0; i < 60; i += 1) expect(timing!.starts![i]).toBeCloseTo(0.05 + i / 30, 6);
       expect(timing!.end).toBeCloseTo(2.05, 6);
+    });
+
+    it('lays out an edit that starts part-way into a frame both as written and as Chromium plays it', async () => {
+      // B-frames with jittered timestamps; ffmpeg set the edit 89 ticks into the first frame.
+      const timing = await readFrameTiming(fixture('edit-starts-mid-frame.mp4'));
+      expect(timing).toMatchObject({ constant: false, frames: 60 });
+      expect(Math.abs(timing!.fps - 30) / 30).toBeLessThan(0.005);
+      expect(Array.from(timing!.starts!.slice(0, 3))).toEqual(close([-89 / 90000, 2910 / 90000, 5961 / 90000]));
+      // What Chromium reports for these frames (FFmpeg's timestamps, checked with ffprobe).
+      expect(Array.from(timing!.trimmed!.starts.slice(0, 3))).toEqual(close([0, 3051 / 90000, 6167 / 90000]));
+      expect(timing!.trimmed!.starts).toHaveLength(59);
     });
 
     it('lists the frames of a screen recording that holds still between bursts', async () => {
