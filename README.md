@@ -74,6 +74,9 @@ The mobile requirements drove most of the design:
   updates; the full-size image is only decoded in the viewer.
 - Dragging the scrubber keeps one seek in flight and jumps to the latest
   position when it lands, instead of queueing every position the thumb passed.
+- A batch run shows how long it has taken as it goes, and the last run's time
+  and milliseconds per frame stay under the Extract button, so runs can be
+  compared (Low Power Mode on an iPhone roughly doubles them).
 - A batch run holds a screen wake lock where the browser offers one, and if the
   page is sent to the background it waits there and carries on when it is back,
   rather than writing each stalled frame off as skipped.
