@@ -17,6 +17,9 @@ export interface Frame {
    * the clock showed for it, and the one its labels and file name carry.
    */
   readonly frameTime: number;
+  /** Which frame of the clip this is, from 0, and how many the clip has: "frame 54 / 300". */
+  readonly frameIndex: number;
+  readonly frameCount: number;
   readonly blob: Blob;
   readonly url: string;
   readonly width: number;

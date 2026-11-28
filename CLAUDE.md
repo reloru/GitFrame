@@ -34,7 +34,7 @@ Worker.
 - `test/ui.test.ts` mounts the real `src/index.html`; an element id must change
   in the markup and in `ui.ts` together.
 - Times handed to the video are frame centres, not frame boundaries. Stepping,
-  ±1 s and batch plans all go through a `FrameTimeline` (`src/lib/time.ts`):
+  the ±3/±6-frame skips and batch plans all go through a `FrameTimeline` (`src/lib/time.ts`):
   the file's own frame times from `readFrameTiming` (stts + ctts + edit list)
   when the rate came from the file, else an even 1/fps grid. When a clip's edit
   list starts part-way into a frame, Safari shows that cut frame and Chromium

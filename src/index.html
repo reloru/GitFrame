@@ -82,7 +82,10 @@
         <div class="scrub">
           <div class="scrub__times">
             <span class="scrub__now" id="time-current">0:00.000</span>
-            <span class="scrub__frame" id="frame-count" hidden></span>
+            <span class="scrub__frameinfo">
+              <span class="scrub__frame" id="frame-count" hidden></span>
+              <span class="scrub__in-gallery" id="in-gallery" role="img" aria-label="In the gallery" aria-hidden="true">✓</span>
+            </span>
             <span class="scrub__total" id="time-total">0:00.000</span>
           </div>
           <input
@@ -99,8 +102,8 @@
 
         <!-- Transport: big, evenly spread, thumb-reachable -->
         <div class="transport" role="group" aria-label="Playback controls">
-          <button type="button" class="btn btn--icon" id="back-second" aria-label="Back one second">
-            <span aria-hidden="true" id="back-skip-label">−1s</span>
+          <button type="button" class="btn btn--icon" id="back-skip" aria-label="Back 6 frames">
+            <span aria-hidden="true" id="back-skip-label">−6f</span>
           </button>
           <button type="button" class="btn btn--icon" id="back-frame" aria-label="Previous frame">
             <span aria-hidden="true">◀|</span>
@@ -111,8 +114,8 @@
           <button type="button" class="btn btn--icon" id="fwd-frame" aria-label="Next frame">
             <span aria-hidden="true">|▶</span>
           </button>
-          <button type="button" class="btn btn--icon" id="fwd-second" aria-label="Forward one second">
-            <span aria-hidden="true" id="fwd-skip-label">+1s</span>
+          <button type="button" class="btn btn--icon" id="fwd-skip" aria-label="Forward 6 frames">
+            <span aria-hidden="true" id="fwd-skip-label">+6f</span>
           </button>
         </div>
 
@@ -128,10 +131,10 @@
               <div class="field">
                 <span class="field__label" id="skip-label">Skip buttons</span>
                 <div class="segmented" role="radiogroup" aria-labelledby="skip-label">
-                  <button type="button" class="segmented__btn is-active" id="skip-seconds" role="radio" aria-checked="true">
-                    1 second
+                  <button type="button" class="segmented__btn" id="skip-3" role="radio" aria-checked="false">
+                    3 frames
                   </button>
-                  <button type="button" class="segmented__btn" id="skip-frames" role="radio" aria-checked="false">
+                  <button type="button" class="segmented__btn is-active" id="skip-6" role="radio" aria-checked="true">
                     6 frames
                   </button>
                 </div>
