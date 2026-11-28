@@ -16,7 +16,7 @@ import {
 import { IMAGE_FORMATS, formatBytes, formatById } from '../lib/format.js';
 import { type BlobLike, type FrameTiming, readFrameTiming } from '../lib/mp4.js';
 import { frameFileName, sanitizeBaseName, uniqueName, zipFileName } from '../lib/naming.js';
-import { MAX_PLAN_FRAMES, buildPlan, describePlan } from '../lib/plan.js';
+import { MAX_PLAN_FRAMES, buildPlan, describePlan, framesInRange } from '../lib/plan.js';
 import { SIZE_PRESETS, fitToMaxEdge } from '../lib/scale.js';
 import {
   MAX_FRAME_COUNT,
@@ -29,15 +29,19 @@ import {
 import { bySharpness } from '../lib/sharpness.js';
 import { FrameStore, type Frame } from '../lib/store.js';
 import {
+  type FrameTimeline,
   clamp,
   formatFps,
   formatShortDuration,
   formatTimecode,
   frameDuration,
+  gridTimeline,
   normalizeFps,
-  stepByFrames,
+  snapToFrame,
+  stepFrames,
   stepStandardFps,
   stepWholeFps,
+  tableTimeline,
 } from '../lib/time.js';
 import { buildZip, type ZipEntry } from '../lib/zip.js';
 import {
@@ -60,9 +64,17 @@ const CROP_SPREAD_NOTABLE_PX = 12;
 const FPS_HINTS = {
   default: 'used by the frame-step buttons',
   file: 'read from the video file',
+  fileVaries: 'average of a varying rate, read from the video file',
   unreadable: 'not stored in this file; set it to match the video',
   user: 'set by you',
 } as const;
+/**
+ * How far the time the browser gives for a presented frame may sit from the
+ * file's time for that frame before the file's frame times are taken not to
+ * match this browser's timeline. Browsers report frame times to the
+ * microsecond; a quarter of a millisecond is far inside a frame at 240 fps.
+ */
+const FRAME_TIME_MATCH_SECONDS = 0.00025;
 /** Frames moved by the outer transport buttons in frame-skip mode. */
 const SKIP_FRAMES = 6;
 /** Longest edge of a gallery tile's thumbnail: a two-column tile at 3x is under 600px wide. */
@@ -252,6 +264,15 @@ export function createApp(deps: UiDeps): AppHandle {
    */
   let fpsSource: 'default' | 'file' | 'unreadable' | 'user' = 'default';
   let fpsVaries = false;
+  /**
+   * When each frame of the loaded clip starts, read from the file. Used for
+   * stepping and batch runs while the rate is the file's, and dropped for the
+   * clip the first time the browser presents a frame at a time it doesn't
+   * list: browsers can lay a file's frames out differently (one keeps a frame
+   * the edit list starts part-way into, another drops it), and a table that
+   * disagrees with the picture would be worse than an even grid.
+   */
+  let frameTable: FrameTimeline | null = null;
   /** What the outer transport buttons move by; per session, reset with each video. */
   let skipUnit: 'seconds' | 'frames' = 'seconds';
 
@@ -377,7 +398,7 @@ export function createApp(deps: UiDeps): AppHandle {
     el.quality.value = String(Math.round(settings.quality * 100));
     el.qualityValue.textContent = `${Math.round(settings.quality * 100)}%`;
     el.fpsInput.value = formatFps(settings.fps);
-    el.fpsHint.textContent = FPS_HINTS[fpsSource];
+    el.fpsHint.textContent = FPS_HINTS[fpsSource === 'file' && fpsVaries ? 'fileVaries' : fpsSource];
     renderSkipUnit();
     el.intervalInput.value = String(settings.intervalSeconds);
     el.countInput.value = String(settings.frameCount);
@@ -424,9 +445,33 @@ export function createApp(deps: UiDeps): AppHandle {
     return Math.min(MAX_PLAN_FRAMES, Math.max(1, store.remainingCapacity));
   }
 
-  /** Longest range every-frame mode can cover without skipping a frame. */
+  function clipDuration(): number {
+    return Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+  }
+
+  /** Where the clip's frames are: the file's own frame times, or one every 1/fps. */
+  function timeline(): FrameTimeline {
+    if (frameTable && fpsSource === 'file') return frameTable;
+    return gridTimeline(settings.fps, clipDuration());
+  }
+
+  /** Roughly how long one every-frame run lasts, at the frame rate shown. */
   function everyFrameLimit(): number {
     return frameCap() * frameDuration(settings.fps);
+  }
+
+  /**
+   * Where an every-frame run from `start` ends when it holds exactly as many
+   * frames as one run can capture: the start of the first frame past it, so
+   * the end takes in no extra frame. 0, meaning the end of the clip, when the
+   * clip runs out first.
+   */
+  function everyFrameEnd(start: number): number {
+    const line = timeline();
+    const next = line.indexAt(start) + frameCap();
+    if (next >= line.count) return 0;
+    const end = line.startOf(next);
+    return end >= clipDuration() ? 0 : end;
   }
 
   /**
@@ -436,12 +481,12 @@ export function createApp(deps: UiDeps): AppHandle {
    */
   function enforceEveryFrameLimit(): boolean {
     if (settings.mode !== 'every-frame') return false;
-    const duration = Number.isFinite(video.duration) ? video.duration : 0;
+    const duration = clipDuration();
     if (duration <= 0 || !isRangeValid()) return false;
     const end = settings.rangeEnd > 0 ? settings.rangeEnd : duration;
-    const limit = everyFrameLimit();
-    if (end - settings.rangeStart <= limit + 1e-6) return false;
-    settings.rangeEnd = settings.rangeStart + limit;
+    const { first, last } = framesInRange(timeline(), settings.rangeStart, end);
+    if (last - first + 1 <= frameCap()) return false;
+    settings.rangeEnd = timeline().startOf(first + frameCap());
     return true;
   }
 
@@ -449,9 +494,12 @@ export function createApp(deps: UiDeps): AppHandle {
     el.everyFrameNote.hidden = settings.mode !== 'every-frame';
     if (el.everyFrameNote.hidden) return;
     const seconds = everyFrameLimit();
-    const varies = fpsVaries
-      ? ' The frame rate varies in this clip, so some captures may repeat a frame.'
-      : '';
+    const followsFile = frameTable !== null && fpsSource === 'file';
+    const varies = !fpsVaries
+      ? ''
+      : followsFile
+        ? ' The frame rate varies in this clip, so how long that is varies too.'
+        : ' The frame rate varies in this clip, so some captures may repeat a frame.';
     el.everyFrameNote.textContent =
       `At ${formatFps(settings.fps)} fps, one run covers up to ${seconds.toFixed(2)} s ` +
       `(${frameCap()} frames). Set a start and the end follows.${varies}`;
@@ -496,7 +544,7 @@ export function createApp(deps: UiDeps): AppHandle {
       end: settings.rangeEnd,
       intervalSeconds: settings.intervalSeconds,
       count: settings.frameCount,
-      fps: settings.fps,
+      timeline: timeline(),
       maxFrames: Math.min(MAX_PLAN_FRAMES, Math.max(1, store.remainingCapacity)),
     });
   }
@@ -641,6 +689,7 @@ export function createApp(deps: UiDeps): AppHandle {
     baseName = sanitizeBaseName(file.name);
     videoKey = videoKeyFor(file);
     skipUnit = 'seconds';
+    frameTable = null;
     // Whatever was armed belonged to the old timeline.
     disarmDuplicate();
     // A trim range and a detected crop are both properties of the clip they
@@ -680,6 +729,11 @@ export function createApp(deps: UiDeps): AppHandle {
       settings.fps = normalizeFps(timing.fps, settings.fps);
       fpsSource = 'file';
       fpsVaries = !timing.constant;
+      frameTable =
+        timing.starts && timing.starts.length > 0 && Number.isFinite(timing.end)
+          ? tableTimeline(timing.starts, timing.end ?? 0)
+          : null;
+      checkPresentedFrame();
     } else {
       fpsSource = 'unreadable';
       fpsVaries = false;
@@ -764,7 +818,33 @@ export function createApp(deps: UiDeps): AppHandle {
 
   on(video, 'seeked', () => {
     if (queuedSeek !== null) setTime(queuedSeek);
+    else checkPresentedFrame();
   });
+  on(video, 'loadeddata', () => checkPresentedFrame());
+
+  /**
+   * Compare the next frame the browser paints with the file's time for the
+   * frame at the playhead, and stop using the file's frame times for this
+   * clip if they disagree. Only a still picture is compared: during playback
+   * or a seek the playhead and the painted frame are briefly apart.
+   */
+  function checkPresentedFrame(): void {
+    const table = frameTable;
+    if (!table || typeof video.requestVideoFrameCallback !== 'function') return;
+    try {
+      video.requestVideoFrameCallback((_now, metadata) => {
+        const mediaTime = metadata?.mediaTime;
+        if (frameTable !== table || typeof mediaTime !== 'number') return;
+        if (!video.paused || video.seeking) return;
+        const expected = table.startOf(table.indexAt(video.currentTime));
+        if (Math.abs(mediaTime - expected) <= FRAME_TIME_MATCH_SECONDS) return;
+        frameTable = null;
+        renderSettings();
+      });
+    } catch {
+      // No presented-frame callbacks: the table stays as read.
+    }
+  }
 
   on(el.scrub, 'input', () => {
     scrubbing = true;
@@ -775,11 +855,17 @@ export function createApp(deps: UiDeps): AppHandle {
     setTime(Number(el.scrub.value));
   });
 
+  /**
+   * A whole second lands on the centre of the frame it reaches, like a frame
+   * step does. Adding a second to a centre at 29.97 fps moves 3% of a frame
+   * off it each time, so repeated taps would otherwise creep onto a boundary.
+   */
   function skip(direction: -1 | 1): void {
+    const line = timeline();
     setTime(
       skipUnit === 'frames'
-        ? stepByFrames(video.currentTime, direction * SKIP_FRAMES, settings.fps, video.duration)
-        : video.currentTime + direction,
+        ? stepFrames(line, video.currentTime, direction * SKIP_FRAMES)
+        : snapToFrame(line, clamp(video.currentTime + direction, 0, clipDuration())),
     );
   }
   on(el.backSecond, 'click', () => skip(-1));
@@ -792,12 +878,12 @@ export function createApp(deps: UiDeps): AppHandle {
     skipUnit = 'frames';
     renderSkipUnit();
   });
-  on(el.backFrame, 'click', () =>
-    setTime(stepByFrames(video.currentTime, -1, settings.fps, video.duration)),
-  );
-  on(el.fwdFrame, 'click', () =>
-    setTime(stepByFrames(video.currentTime, 1, settings.fps, video.duration)),
-  );
+  function stepFrame(direction: -1 | 1): void {
+    if (clipDuration() <= 0) return;
+    setTime(stepFrames(timeline(), video.currentTime, direction));
+  }
+  on(el.backFrame, 'click', () => stepFrame(-1));
+  on(el.fwdFrame, 'click', () => stepFrame(1));
 
   on(el.playToggle, 'click', () => {
     try {
@@ -1012,8 +1098,7 @@ export function createApp(deps: UiDeps): AppHandle {
     if (settings.mode === 'every-frame') {
       // The end follows the start, so moving the start never leaves a range
       // too long to capture or a stale end from an earlier position.
-      const end = settings.rangeStart + everyFrameLimit();
-      settings.rangeEnd = end >= duration ? 0 : end;
+      settings.rangeEnd = everyFrameEnd(settings.rangeStart);
     }
     renderSettings();
   });
@@ -1199,7 +1284,7 @@ export function createApp(deps: UiDeps): AppHandle {
       mode: 'count',
       duration: Number.isFinite(video.duration) ? video.duration : 0,
       count: CROP_SAMPLE_COUNT,
-      fps: settings.fps,
+      timeline: timeline(),
     });
     if (plan.times.length === 0) {
       toast('Load a video first');

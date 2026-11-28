@@ -15,7 +15,7 @@ import {
   uniqueName,
   zipFileName,
 } from '../src/lib/naming.js';
-import { MAX_PLAN_FRAMES, buildPlan, describePlan } from '../src/lib/plan.js';
+import { MAX_PLAN_FRAMES, buildPlan, describePlan, framesInRange } from '../src/lib/plan.js';
 import { DEFAULT_MAX_EDGE, SIZE_PRESETS, estimateFrameBytes, fitToMaxEdge } from '../src/lib/scale.js';
 import {
   DEFAULT_SETTINGS,
@@ -33,11 +33,16 @@ import {
   formatTimecode,
   frameDuration,
   frameIndexAt,
+  gridTimeline,
+  indexBefore,
   isUsableTime,
   normalizeFps,
+  snapToFrame,
   stepByFrames,
+  stepFrames,
   stepStandardFps,
   stepWholeFps,
+  tableTimeline,
   timeForFrame,
   timecodeSlug,
 } from '../src/lib/time.js';
@@ -149,8 +154,10 @@ describe('time', () => {
     // A zero-length clip has nowhere to step to.
     expect(stepByFrames(0, 1, 25, 0)).toBe(0);
     expect(stepByFrames(0, 1, 25, Number.NaN)).toBe(0);
-    // A clip shorter than half a frame still can't be stepped past its end.
-    expect(stepByFrames(0, 1, 25, 0.01)).toBe(0.01);
+    // A clip shorter than one frame is centred in the part that exists.
+    expect(stepByFrames(0, 1, 25, 0.01)).toBeCloseTo(0.005, 9);
+    // So is a last frame the clip's end cuts short: 10.01 s at 25 fps ends 10 ms into frame 250.
+    expect(stepByFrames(9.99, 5, 25, 10.01)).toBeCloseTo(10.005, 9);
   });
 
   it('never lands on a frame boundary, at NTSC rates included', () => {
@@ -165,6 +172,56 @@ describe('time', () => {
       t = stepByFrames(t, -1, fps, 100);
       expect(t * fps - i).toBeCloseTo(0.5, 6);
     }
+  });
+
+  it('lays frames out every 1/fps on a grid', () => {
+    const grid = gridTimeline(30, 2);
+    expect(grid.count).toBe(60);
+    expect(grid.indexAt(1)).toBe(30);
+    expect(grid.indexAt(-1)).toBe(0);
+    expect(grid.indexAt(99)).toBe(59);
+    expect(grid.startOf(30)).toBeCloseTo(1, 9);
+    expect(grid.centreOf(30)).toBeCloseTo(30.5 / 30, 9);
+    // An unknown duration still gives one frame to stand on.
+    expect(gridTimeline(30, Number.NaN).count).toBe(1);
+    expect(gridTimeline(30, Number.NaN).centreOf(0)).toBeCloseTo(1 / 60, 9);
+  });
+
+  it('lays frames out at the times a file records for them', () => {
+    // A screen recording: three quick frames, a half-second hold, then two more.
+    const table = tableTimeline([0, 0.02, 0.04, 0.54, 0.56], 0.58);
+    expect(table.count).toBe(5);
+    expect(table.indexAt(0.3)).toBe(2);
+    expect(table.indexAt(0.54)).toBe(3);
+    expect(table.indexAt(5)).toBe(4);
+    expect(table.indexAt(Number.NaN)).toBe(0);
+    // The hold is one frame: stepping off it reaches the next real frame.
+    expect(stepFrames(table, 0.05, 1)).toBeCloseTo(0.55, 9);
+    expect(stepFrames(table, 0.55, -1)).toBeCloseTo(0.29, 9);
+    expect(table.centreOf(4)).toBeCloseTo(0.57, 9);
+    expect(table.centreOf(99)).toBeCloseTo(0.57, 9);
+  });
+
+  it('takes the frame before a video track that starts late, and the part of a first frame cut by the edit', () => {
+    // The video starts 50 ms in, behind the audio; before it, frame 0 is on show.
+    const late = tableTimeline([0.05, 0.0833, 0.1167], 0.15);
+    expect(late.indexAt(0)).toBe(0);
+    expect(stepFrames(late, 0, 1)).toBeCloseTo((0.0833 + 0.1167) / 2, 9);
+    // A first frame starting before 0 is centred in what remains of it.
+    const cut = tableTimeline([-0.01, 0.03], 0.07);
+    expect(cut.centreOf(0)).toBeCloseTo(0.015, 9);
+  });
+
+  it('ends a range on the frame before a boundary, and on the frame itself inside it', () => {
+    const grid = gridTimeline(30, 10);
+    expect(indexBefore(grid, 1)).toBe(29);
+    expect(indexBefore(grid, 1 + 0.5 / 30)).toBe(30);
+    expect(indexBefore(grid, 0)).toBe(0);
+  });
+
+  it('snaps a time to the centre of the frame on show', () => {
+    expect(snapToFrame(gridTimeline(30, 10), 1)).toBeCloseTo(30.5 / 30, 9);
+    expect(snapToFrame(gridTimeline(30000 / 1001, 10), 1)).toBeCloseTo(29.5 / (30000 / 1001), 9);
   });
 
   it('steps from wherever the scrubber left the playhead to the neighbouring frame', () => {
@@ -314,11 +371,60 @@ describe('plan', () => {
   });
 
   it('does not lose the last frame of a range exactly N frames long', () => {
-    // 300 frames at 29.97 fps: span / step lands a hair under 300 in floating point.
+    // Frames 30 to 329 at 29.97 fps: the times land a hair off whole frames in floating point.
     const fps = 30000 / 1001;
-    const plan = buildPlan({ mode: 'every-frame', duration: 60, start: 1, end: 1 + 300 / fps, fps });
+    const plan = buildPlan({ mode: 'every-frame', duration: 60, start: 30 / fps, end: 330 / fps, fps });
     expect(plan.times).toHaveLength(300);
     expect(plan.truncated).toBe(false);
+  });
+
+  it('starts an every-frame run on the frame on show, and keeps every capture off frame boundaries', () => {
+    // The start a user gets by stepping ten frames in and tapping "Set start".
+    for (const fps of [24, 25, 30000 / 1001, 30, 60]) {
+      const start = stepByFrames(stepByFrames(0, 9, fps, 60), 1, fps, 60);
+      // The end the UI sets for it: where the first frame past the run starts.
+      const plan = buildPlan({ mode: 'every-frame', duration: 60, start, end: 30 / fps, fps });
+      const positions = plan.times.map((time) => time * fps);
+      expect(positions.map(Math.floor)).toEqual(Array.from({ length: 20 }, (_, i) => 10 + i));
+      for (const position of positions) expect(position % 1).toBeCloseTo(0.5, 6);
+    }
+  });
+
+  it('puts interval and count captures on frame centres too', () => {
+    const fps = 30000 / 1001;
+    const start = stepByFrames(0, 10, fps, 60);
+    for (const plan of [
+      buildPlan({ mode: 'interval', duration: 60, start, intervalSeconds: 1, fps }),
+      buildPlan({ mode: 'count', duration: 60, start, count: 7, fps }),
+    ]) {
+      expect(plan.times[0]).toBeCloseTo(start, 9);
+      for (const time of plan.times) expect((time * fps) % 1).toBeCloseTo(0.5, 6);
+    }
+  });
+
+  it('captures each frame once when the interval is shorter than a frame', () => {
+    const plan = buildPlan({ mode: 'interval', duration: 1, intervalSeconds: 0.05, fps: 10 });
+    expect(plan.times.map((time) => Math.floor(time * 10))).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  });
+
+  it('follows a frame table rather than the frame rate', () => {
+    const timeline = tableTimeline([0, 0.02, 0.04, 0.54, 0.56], 0.58);
+    const plan = buildPlan({ mode: 'every-frame', duration: 0.58, timeline });
+    expect(plan.times).toEqual([0.01, 0.03, 0.29, 0.55, 0.57].map((t) => expect.closeTo(t, 9)));
+  });
+
+  it('includes the frame on show at the end of a range', () => {
+    const grid = gridTimeline(30, 10);
+    expect(framesInRange(grid, 1 + 0.5 / 30, 2 + 0.5 / 30)).toEqual({ first: 30, last: 60 });
+    expect(framesInRange(grid, 1, 2)).toEqual({ first: 30, last: 59 });
+    expect(framesInRange(grid, 1, 1)).toEqual({ first: 30, last: 30 });
+  });
+
+  it('spreads a capped every-frame run across the whole range', () => {
+    const plan = buildPlan({ mode: 'every-frame', duration: 10, fps: 30, maxFrames: 10 });
+    expect(plan.truncated).toBe(true);
+    expect(plan.requested).toBe(300);
+    expect(plan.times.map((time) => Math.floor(time * 30))).toEqual([0, 30, 60, 90, 120, 150, 180, 210, 240, 270]);
   });
 
   it('honours in/out points', () => {

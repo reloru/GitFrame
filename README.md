@@ -43,9 +43,13 @@ The mobile requirements drove most of the design:
 
 ## Features
 
-- Frame-accurate stepping (±1 frame, ±1 second or ±6 frames) at the frame rate
-  read from the file. Steps land on the centre of a frame, never on the
-  boundary between two, so no frame is skipped or shown twice
+- Frame-accurate stepping (±1 frame, ±1 second or ±6 frames). For MP4 and MOV
+  files the steps follow the time the file records for every frame, so a
+  variable-rate phone clip, a screen recording that holds still, or a video
+  track that starts after its audio steps one real frame at a time. Other
+  files, or a rate you type in, step every 1/fps. Every step and every batch
+  capture lands on the centre of a frame, never on the boundary between two,
+  so no frame is skipped or shown twice
 - Grab the current frame, or batch-extract every N seconds, N frames total, or
   every frame in a range
 - Duplicate grabs are flagged before they land: a frame already in the gallery
