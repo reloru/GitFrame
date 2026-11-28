@@ -1247,6 +1247,198 @@ describe('duplicates are the same frame, wherever the playhead sits in it', () =
   });
 });
 
+describe('coming back from the background', () => {
+  let visibility = 'visible';
+  const setVisibility = (state: string): void => {
+    visibility = state;
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+  beforeEach(() => {
+    visibility = 'visible';
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility });
+  });
+  afterEach(() => {
+    delete (document as unknown as Record<string, unknown>).visibilityState;
+  });
+
+  /** Record each play() with whether the video was muted; `refuse` makes the next ones fail, like Safari without a tap. */
+  function watchPlays(h: Harness): { plays: boolean[]; refuse: (count: number) => void; hold: () => () => void } {
+    const video = h.el<HTMLVideoElement>('video');
+    const realPlay = video.play.bind(video);
+    const plays: boolean[] = [];
+    let refusals = 0;
+    let held: (() => void) | null = null;
+    let holding = false;
+    video.play = () => {
+      plays.push(video.muted);
+      if (refusals > 0) {
+        refusals -= 1;
+        return Promise.reject(new DOMException('Not allowed', 'NotAllowedError'));
+      }
+      if (holding) {
+        holding = false;
+        return new Promise<void>((resolve) => {
+          held = () => {
+            void realPlay().then(resolve);
+          };
+        });
+      }
+      return realPlay();
+    };
+    return {
+      plays,
+      refuse: (count) => {
+        refusals = count;
+      },
+      hold: () => {
+        holding = true;
+        return () => held?.();
+      },
+    };
+  }
+
+  async function settle(): Promise<void> {
+    for (let i = 0; i < 6; i += 1) await tick();
+  }
+
+  it('unfreezes the picture with a muted play and pause, and puts the playhead back', async () => {
+    const h = setup({ duration: 10 });
+    const { plays } = watchPlays(h);
+    await h.loadVideo();
+    h.click('fwd-frame');
+    await tick();
+    setVisibility('hidden');
+    setVisibility('visible');
+    await settle();
+    const video = h.el<HTMLVideoElement>('video');
+    expect(plays).toEqual([true]);
+    expect(video.paused).toBe(true);
+    expect(video.muted).toBe(false);
+    expect(h.media.seeks.at(-1)).toBeCloseTo(1.5 / 30, 9);
+    // The play button never showed pause.
+    expect(h.el('play-icon').textContent).toBe('▶');
+    expect(h.el('play-toggle').getAttribute('aria-label')).toBe('Play');
+  });
+
+  it('leaves the page alone when no video is loaded', async () => {
+    const h = setup({ duration: 10 });
+    const { plays } = watchPlays(h);
+    setVisibility('hidden');
+    setVisibility('visible');
+    await settle();
+    expect(plays).toEqual([]);
+  });
+
+  it('wakes on the next tap when Safari won\'t play on its own, then steps from where it was', async () => {
+    const h = setup({ duration: 10 });
+    const { plays, refuse } = watchPlays(h);
+    await h.loadVideo();
+    h.click('fwd-frame');
+    await tick();
+    refuse(1);
+    setVisibility('hidden');
+    setVisibility('visible');
+    await settle();
+    expect(plays).toHaveLength(1);
+    expect(h.el<HTMLVideoElement>('video').muted).toBe(false);
+    h.click('fwd-frame');
+    await settle();
+    expect(plays).toHaveLength(2);
+    expect(h.el<HTMLVideoElement>('video').currentTime).toBeCloseTo(2.5 / 30, 9);
+    // Awake now: the next step needs no wake-up.
+    h.click('fwd-frame');
+    expect(plays).toHaveLength(2);
+    expect(h.el<HTMLVideoElement>('video').currentTime).toBeCloseTo(3.5 / 30, 9);
+  });
+
+  it('wakes before grabbing, so the capture isn\'t black', async () => {
+    const h = setup({ duration: 10 });
+    const { plays, refuse } = watchPlays(h);
+    await h.loadVideo();
+    refuse(1);
+    setVisibility('hidden');
+    setVisibility('visible');
+    await settle();
+    h.click('grab-btn');
+    await h.app.whenIdle();
+    expect(plays).toHaveLength(2);
+    expect(h.app.store.count).toBe(1);
+  });
+
+  it('takes the playhead to where the scrubber was dragged while waking', async () => {
+    const h = setup({ duration: 10 });
+    const { hold } = watchPlays(h);
+    await h.loadVideo();
+    const release = hold();
+    setVisibility('hidden');
+    setVisibility('visible');
+    const seeks = h.media.seeks.length;
+    const scrub = h.el<HTMLInputElement>('scrub');
+    scrub.value = '5';
+    scrub.dispatchEvent(new Event('input'));
+    scrub.dispatchEvent(new Event('change'));
+    expect(h.media.seeks).toHaveLength(seeks);
+    expect(h.el('time-current').textContent).toBe('0:05.000');
+    release();
+    await settle();
+    expect(h.media.seeks.at(-1)).toBe(5);
+  });
+
+  it('counts real playback as waking it', async () => {
+    const h = setup({ duration: 10 });
+    const { plays, refuse } = watchPlays(h);
+    await h.loadVideo();
+    refuse(1);
+    setVisibility('hidden');
+    setVisibility('visible');
+    await settle();
+    h.click('play-toggle');
+    h.click('play-toggle');
+    h.click('fwd-frame');
+    expect(plays).toHaveLength(2);
+    expect(h.el<HTMLVideoElement>('video').currentTime).toBeCloseTo(1.5 / 30, 9);
+  });
+
+  it('holds a batch run for a tap when Safari won\'t wake the picture on its own', async () => {
+    const h = setup({ duration: 10 });
+    const { plays, refuse } = watchPlays(h);
+    await h.loadVideo();
+    // The run starts, and the page goes to the background before its first frame.
+    visibility = 'hidden';
+    h.click('auto-btn');
+    await settle();
+    setVisibility('hidden');
+    expect(h.app.store.count).toBe(0);
+    // Back in front, every attempt that doesn't come from a tap is refused.
+    refuse(2);
+    setVisibility('visible');
+    await settle();
+    expect(h.el('progress-label').textContent).toBe('Tap to carry on');
+    expect(h.app.store.count).toBe(0);
+    h.el('progress-overlay').click();
+    await h.app.whenIdle();
+    expect(plays).toEqual([true, true, true]);
+    expect(h.app.store.count).toBe(10);
+  });
+
+  it('can still be stopped while it waits for that tap', async () => {
+    const h = setup({ duration: 10 });
+    const { refuse } = watchPlays(h);
+    await h.loadVideo();
+    visibility = 'hidden';
+    h.click('auto-btn');
+    await settle();
+    setVisibility('hidden');
+    refuse(5);
+    setVisibility('visible');
+    await settle();
+    h.click('cancel-btn');
+    await h.app.whenIdle();
+    expect(h.el('progress-overlay').hidden).toBe(true);
+    expect(h.app.store.count).toBe(0);
+  });
+});
+
 describe('grabbing a single frame', () => {
   let h: Harness;
   beforeEach(async () => {
