@@ -33,8 +33,14 @@ Worker.
   capabilities by injection, so both run under test without a real decoder.
 - `test/ui.test.ts` mounts the real `src/index.html`; an element id must change
   in the markup and in `ui.ts` together.
-- Times handed to the video are frame centres, not frame boundaries (see
-  `stepByFrames` and `buildPlan`).
+- Times handed to the video are frame centres, not frame boundaries. Stepping,
+  ±1 s and batch plans all go through a `FrameTimeline` (`src/lib/time.ts`):
+  the file's own frame times from `readFrameTiming` (stts + ctts + edit list)
+  when the rate came from the file, else an even 1/fps grid. `ui.ts` drops the
+  file's table for a clip the first time `requestVideoFrameCallback` reports a
+  presented frame at a time the table doesn't list.
+- A range's end includes the frame on show at it, unless the end sits exactly
+  on a frame boundary (`framesInRange`, `indexBefore`).
 - Behaviour on iOS Safari cannot be tested here. Chromium via Playwright is the
   nearest check; say so when a change depends on Safari specifics.
 - `package.json` overrides `minimatch` to 11.x under

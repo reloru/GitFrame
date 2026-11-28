@@ -139,18 +139,118 @@ export function timeForFrame(index: number, fps: number): number {
 }
 
 /**
- * Step `offset` whole frames from `time`, clamped to the clip.
+ * Where each frame of a clip sits on the video's timeline.
  *
- * The result is the centre of the target frame, never its leading edge: a
- * time on the boundary between two frames is shown as either one depending on
- * rounding, which makes a step repeat one frame and skip the next at rates
- * like 29.97. From a centre, repeated taps can't drift either.
+ * Times handed to the video are frame centres, never boundaries: a time on the
+ * boundary between two frames is shown as either one depending on rounding,
+ * which makes a step repeat one frame and skip the next.
  */
+export interface FrameTimeline {
+  /** Frames in the clip; at least 1. */
+  readonly count: number;
+  /**
+   * The frame on show at `time`. Before the first frame that is frame 0, which
+   * is what a browser shows there; past the last it is the last frame.
+   */
+  indexAt(time: number): number;
+  /** When frame `index` starts showing. */
+  startOf(index: number): number;
+  /** Half-way through frame `index`: the time to seek to for it. */
+  centreOf(index: number): number;
+}
+
+/** Times closer than this are the same instant. */
+const SAME_INSTANT = 1e-6;
+
+function clampIndex(index: number, count: number): number {
+  return clamp(Number.isFinite(index) ? Math.trunc(index) : 0, 0, count - 1);
+}
+
+/**
+ * Frames every 1/fps seconds from time 0. Right for a constant-rate clip whose
+ * video starts with the file, and the only option when the file's own frame
+ * times can't be read. A last frame cut short by the clip's end is centred in
+ * the part that exists.
+ */
+export function gridTimeline(fps: number, duration: number): FrameTimeline {
+  const rate = normalizeFps(fps);
+  const end = isUsableTime(duration) && duration > 0 ? duration : 0;
+  const count = Math.max(1, Math.ceil(end * rate - 1e-6));
+  const startOf = (index: number): number => clampIndex(index, count) / rate;
+  return {
+    count,
+    indexAt: (time) => clampIndex(frameIndexAt(time, rate), count),
+    startOf,
+    centreOf: (index) => {
+      const i = clampIndex(index, count);
+      const start = i / rate;
+      const next = (i + 1) / rate;
+      return (start + (end > 0 ? Math.min(next, end) : next)) / 2;
+    },
+  };
+}
+
+/**
+ * Frames at the times the file records for them, for clips whose frames are
+ * not evenly spaced from 0: a variable-rate phone recording, a screen
+ * recording that holds a frame while nothing moves, a video track that starts
+ * after the audio. `starts` must be ascending and non-empty; `end` is when the
+ * last frame stops showing.
+ */
+export function tableTimeline(starts: ArrayLike<number>, end: number): FrameTimeline {
+  const count = starts.length;
+  const startOf = (index: number): number => starts[clampIndex(index, count)]!;
+  const endOf = (index: number): number => {
+    const i = clampIndex(index, count);
+    if (i + 1 < count) return starts[i + 1]!;
+    return Math.max(end, starts[i]!);
+  };
+  return {
+    count,
+    indexAt: (time) => {
+      if (!isUsableTime(time)) return 0;
+      let lo = 0;
+      let hi = count - 1;
+      while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1;
+        if (starts[mid]! <= time + SAME_INSTANT) lo = mid;
+        else hi = mid - 1;
+      }
+      return lo;
+    },
+    startOf,
+    // A first frame that starts before 0 (cut into by the edit list) is shown
+    // from 0, so its centre is taken over the part that is on the timeline.
+    centreOf: (index) => (Math.max(0, startOf(index)) + endOf(index)) / 2,
+  };
+}
+
+/**
+ * The last frame on show before `time`: the frame containing it, or the one
+ * before when `time` is exactly where a frame starts. Used for the end of a
+ * range, so an end on a frame boundary doesn't take in the frame after it.
+ */
+export function indexBefore(timeline: FrameTimeline, time: number): number {
+  const index = timeline.indexAt(time);
+  if (index > 0 && Math.abs(timeline.startOf(index) - time) <= SAME_INSTANT) return index - 1;
+  return index;
+}
+
+/** The centre of the frame on show at `time`. */
+export function snapToFrame(timeline: FrameTimeline, time: number): number {
+  return timeline.centreOf(timeline.indexAt(time));
+}
+
+/**
+ * Step `offset` whole frames from `time` along `timeline`, landing on the
+ * centre of the target frame. From a centre, repeated taps can't drift.
+ */
+export function stepFrames(timeline: FrameTimeline, time: number, offset: number): number {
+  return timeline.centreOf(timeline.indexAt(time) + Math.trunc(offset));
+}
+
+/** Step `offset` whole frames from `time` at a constant `fps`, clamped to the clip. */
 export function stepByFrames(time: number, offset: number, fps: number, duration: number): number {
   if (!isUsableTime(duration) || duration <= 0) return 0;
-  const step = frameDuration(fps);
-  const current = isUsableTime(time) ? time : 0;
-  const last = Math.max(0, Math.ceil(duration / step - 1e-6) - 1);
-  const index = clamp(frameIndexAt(current, fps) + Math.trunc(offset), 0, last);
-  return Math.min(timeForFrame(index, fps), duration);
+  return stepFrames(gridTimeline(fps, duration), time, offset);
 }

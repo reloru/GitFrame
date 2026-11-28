@@ -36,6 +36,59 @@ function trak(handler: string, timescale: number, runs: ReadonlyArray<readonly [
   return box('trak', box('mdia', mdhd(timescale, version), hdlr(handler), box('minf', box('stbl', stts(runs)))));
 }
 
+const i32 = (n: number): number[] => u32(n >>> 0);
+const i64 = (n: number): number[] => (n < 0 ? [...u32(0xffffffff), ...i32(n)] : u64(n));
+
+function mvhd(timescale: number): number[] {
+  return box('mvhd', [0, 0, 0, 0], u32(0), u32(0), u32(timescale), u32(0));
+}
+
+function ctts(runs: ReadonlyArray<readonly [number, number]>, version: 0 | 1 = 0): number[] {
+  return box('ctts', [version, 0, 0, 0], u32(runs.length), ...runs.map(([count, offset]) => [...u32(count), ...i32(offset)]));
+}
+
+/** Edit-list entries as [duration in movie ticks, media time, rate]. */
+type EditEntry = readonly [number, number, number?];
+
+function elst(edits: readonly EditEntry[], version: 0 | 1 = 0): number[] {
+  const rate = (r = 1): number[] => [(Math.floor(r) >> 8) & 255, Math.floor(r) & 255, 0, 0];
+  return box(
+    'edts',
+    box(
+      'elst',
+      [version, 0, 0, 0],
+      u32(edits.length),
+      ...edits.map(([duration, media, r]) =>
+        version === 1 ? [...u64(duration), ...i64(media), ...rate(r)] : [...u32(duration), ...i32(media), ...rate(r)],
+      ),
+    ),
+  );
+}
+
+interface VideoTrack {
+  readonly timescale: number;
+  readonly durations: ReadonlyArray<readonly [number, number]>;
+  readonly offsets?: ReadonlyArray<readonly [number, number]>;
+  readonly offsetsVersion?: 0 | 1;
+  readonly edits?: readonly EditEntry[];
+  readonly editsVersion?: 0 | 1;
+}
+
+/** A moov with a 1000-tick movie timeline and one video track. */
+function movie(track: VideoTrack, withMvhd = true): number[] {
+  const stbl = box('stbl', stts(track.durations), ...(track.offsets ? [ctts(track.offsets, track.offsetsVersion)] : []));
+  const mdia = box('mdia', mdhd(track.timescale), hdlr('vide'), box('minf', stbl));
+  const edts = track.edits ? [elst(track.edits, track.editsVersion)] : [];
+  return box('moov', ...(withMvhd ? [mvhd(1000)] : []), box('trak', ...edts, mdia));
+}
+
+async function startsOf(bytes: number[]): Promise<number[] | undefined> {
+  const timing = await readFrameTiming(fakeFile(bytes));
+  return timing?.starts ? Array.from(timing.starts) : undefined;
+}
+
+const close = (values: readonly number[]): unknown[] => values.map((value) => expect.closeTo(value, 9));
+
 const ftyp = box('ftyp', ascii('isom'), u32(0x200), ascii('isomiso2mp41'));
 
 /** A Blob stand-in that records which byte ranges were read. */
@@ -59,7 +112,11 @@ function fixture(name: string): BlobLike {
 describe('readFrameTiming', () => {
   it('reads an NTSC rate exactly from the timescale and frame duration', async () => {
     const file = fakeFile([...ftyp, ...box('moov', trak('vide', 30000, [[60, 1001]]))]);
-    expect(await readFrameTiming(file)).toEqual({ fps: 30000 / 1001, constant: true, frames: 60 });
+    const timing = await readFrameTiming(file);
+    expect(timing).toMatchObject({ fps: 30000 / 1001, constant: true, frames: 60 });
+    expect(timing?.starts).toHaveLength(60);
+    expect(timing?.starts?.[59]).toBeCloseTo((59 * 1001) / 30000, 9);
+    expect(timing?.end).toBeCloseTo(2.002, 9);
   });
 
   it('finds moov after the video data without reading the video data', async () => {
@@ -93,11 +150,114 @@ describe('readFrameTiming', () => {
     expect((await readFrameTiming(fakeFile(moov)))?.fps).toBe(25);
   });
 
-  it('reports the dominant rate, and flags a clip whose frame durations vary', async () => {
+  it('reports the dominant rate of a steady clip, and the average of one whose frame durations vary', async () => {
     const steady = await readFrameTiming(fakeFile(box('moov', trak('vide', 600, [[95, 10], [5, 11]]))));
-    expect(steady).toEqual({ fps: 60, constant: true, frames: 100 });
+    expect(steady).toMatchObject({ fps: 60, constant: true, frames: 100 });
+    // A second at 60 fps, then a second at 20: 80 frames in 2 s.
     const uneven = await readFrameTiming(fakeFile(box('moov', trak('vide', 600, [[60, 10], [20, 30]]))));
-    expect(uneven).toEqual({ fps: 60, constant: false, frames: 80 });
+    expect(uneven).toMatchObject({ fps: 40, constant: false, frames: 80 });
+  });
+
+  it('averages a jittery clip instead of trusting its commonest frame duration', async () => {
+    // A phone at 30 fps writing durations a few ticks either side of 3000.
+    const jitter: Array<[number, number]> = [];
+    for (let i = 0; i < 30; i += 1) jitter.push([1, 2990], [1, 3013], [1, 2997]);
+    jitter.push([4, 2970]);
+    const timing = await readFrameTiming(fakeFile(box('moov', trak('vide', 90000, jitter))));
+    expect(timing).toMatchObject({ fps: 30, constant: false, frames: 94 });
+  });
+
+  it('keeps an averaged rate that is not near a standard one', async () => {
+    const timing = await readFrameTiming(fakeFile(box('moov', trak('vide', 600, [[50, 13], [50, 17]]))));
+    expect(timing?.constant).toBe(false);
+    expect(timing?.fps).toBeCloseTo(40, 9);
+  });
+
+  describe('frame table', () => {
+    // Four frames 0.1 s apart in decode order, shown in the order 0, 2, 3, 1.
+    const reordered = { timescale: 10, durations: [[4, 1]] as Array<[number, number]>, offsets: [[1, 1], [1, 3], [2, 0]] as Array<[number, number]> };
+
+    it('puts B-frames back in presentation order and applies the edit that hides the reorder delay', async () => {
+      expect(await startsOf(movie({ ...reordered, edits: [[400, 1]] }))).toEqual(close([0, 0.1, 0.2, 0.3]));
+      const timing = await readFrameTiming(fakeFile(movie({ ...reordered, edits: [[400, 1]] })));
+      expect(timing?.end).toBeCloseTo(0.4, 9);
+    });
+
+    it('starts a track with no edit list where its first frame is shown', async () => {
+      expect(await startsOf(movie(reordered))).toEqual(close([0.1, 0.2, 0.3, 0.4]));
+    });
+
+    it('reads negative composition offsets in either version', async () => {
+      const offsets: Array<[number, number]> = [[1, 0], [1, 2], [2, -1]];
+      for (const offsetsVersion of [0, 1] as const) {
+        expect(await startsOf(movie({ timescale: 10, durations: [[4, 1]], offsets, offsetsVersion }))).toEqual(close([0, 0.1, 0.2, 0.3]));
+      }
+    });
+
+    it('delays a track whose edit list starts with an empty edit', async () => {
+      // The video starts 100 ms after the audio.
+      const bytes = movie({ ...reordered, edits: [[100, -1], [400, 1]] });
+      expect(await startsOf(bytes)).toEqual(close([0.1, 0.2, 0.3, 0.4]));
+      expect((await readFrameTiming(fakeFile(bytes)))?.end).toBeCloseTo(0.5, 9);
+    });
+
+    it('reads a version 1 edit list', async () => {
+      expect(await startsOf(movie({ ...reordered, edits: [[100, -1], [400, 1]], editsVersion: 1 }))).toEqual(close([0.1, 0.2, 0.3, 0.4]));
+    });
+
+    it('drops frames the edit list cuts from either end, and keeps one it starts part-way into', async () => {
+      const plain = { timescale: 10, durations: [[4, 1]] as Array<[number, number]> };
+      // Only 200 ms of the media is shown.
+      expect(await startsOf(movie({ ...plain, edits: [[200, 0]] }))).toEqual(close([0, 0.1]));
+      // Two frames of pre-roll before the edit starts; a zero duration runs to the end.
+      expect(await startsOf(movie({ ...plain, edits: [[0, 2]] }))).toEqual(close([0, 0.1]));
+      // An edit starting half-way into a frame keeps that frame.
+      expect(await startsOf(movie({ timescale: 20, durations: [[3, 2]], edits: [[0, 1]] }))).toEqual(close([-0.05, 0.05, 0.15]));
+    });
+
+    it('keeps a repeated timestamp once', async () => {
+      const offsets: Array<[number, number]> = [[2, 0], [1, -1]];
+      expect(await startsOf(movie({ timescale: 10, durations: [[3, 1]], offsets }))).toEqual(close([0, 0.1]));
+    });
+
+    it('leaves the table out for edit lists it does not map, and still reads the rate', async () => {
+      const unmapped: EditEntry[][] = [
+        [[200, 0], [200, 2]], // two cuts
+        [[400, 0, 2]], // played at double speed
+        [[400, -1]], // nothing but an empty edit
+        [[100, -1], [100, -1], [400, 0]], // two empty edits
+      ];
+      for (const edits of unmapped) {
+        const timing = await readFrameTiming(fakeFile(movie({ ...reordered, edits })));
+        expect(timing).toMatchObject({ fps: 10, constant: true, frames: 4 });
+        expect(timing?.starts).toBeUndefined();
+      }
+      // Durations in movie ticks can't be read without the movie's timescale.
+      for (const edits of [[[100, -1], [400, 1]], [[400, 1]]] as EditEntry[][]) {
+        expect((await readFrameTiming(fakeFile(movie({ ...reordered, edits }, false))))?.starts).toBeUndefined();
+      }
+      // A truncated edit list.
+      const truncated = movie({ ...reordered, edits: [[400, 1]] });
+      const at = truncated.findIndex((_, i) => String.fromCharCode(...truncated.slice(i, i + 4)) === 'elst');
+      truncated.splice(at + 8, 4, ...u32(9));
+      expect((await readFrameTiming(fakeFile(truncated)))?.starts).toBeUndefined();
+    });
+
+    it('leaves the table out when every frame of the edit is cut', async () => {
+      expect(await startsOf(movie({ timescale: 10, durations: [[2, 1]], edits: [[0, 5]] }))).toBeUndefined();
+    });
+
+    it('leaves the table out for a track too long to hold one for', async () => {
+      const timing = await readFrameTiming(fakeFile(box('moov', trak('vide', 30, [[2_000_001, 1]]))));
+      expect(timing).toMatchObject({ fps: 30, constant: true, frames: 2_000_001 });
+      expect(timing?.starts).toBeUndefined();
+    });
+
+    it('averages a varying clip without a table over its total duration', async () => {
+      const timing = await readFrameTiming(fakeFile(movie({ timescale: 600, durations: [[60, 10], [20, 30]], edits: [[2000, 0], [100, 0]] })));
+      expect(timing).toMatchObject({ fps: 40, constant: false, frames: 80 });
+      expect(timing?.starts).toBeUndefined();
+    });
   });
 
   it('returns null when there is no timing to read', async () => {
@@ -136,12 +296,37 @@ describe('readFrameTiming', () => {
     });
 
     it('reads 240 fps from a QuickTime file with its index after the video data', async () => {
-      expect(await readFrameTiming(fixture('fps240-moov-at-end.mov'))).toEqual({ fps: 240, constant: true, frames: 480 });
+      const timing = await readFrameTiming(fixture('fps240-moov-at-end.mov'));
+      expect(timing).toMatchObject({ fps: 240, constant: true, frames: 480 });
+      expect(timing?.starts).toHaveLength(480);
     });
 
-    it('flags a variable-rate recording', async () => {
+    it('flags a variable-rate recording, and lists where its frames really are', async () => {
       // 60 fps for a second, then every third frame kept.
-      expect(await readFrameTiming(fixture('variable-rate.mp4'))).toEqual({ fps: 60, constant: false, frames: 80 });
+      const timing = await readFrameTiming(fixture('variable-rate.mp4'));
+      expect(timing).toMatchObject({ constant: false, frames: 80 });
+      const starts = timing!.starts!;
+      expect(starts[1]! - starts[0]!).toBeCloseTo(1 / 60, 6);
+      expect(starts[70]! - starts[69]!).toBeCloseTo(1 / 20, 6);
+      expect(timing!.fps).toBeCloseTo(80 / timing!.end!, 9);
+    });
+
+    it('starts the frames of a video track that begins after its audio where the audio puts them', async () => {
+      // -itsoffset 0.05: an empty edit, then B-frame video, behind an AAC track.
+      const timing = await readFrameTiming(fixture('video-starts-late.mp4'));
+      expect(timing).toMatchObject({ fps: 30, constant: true, frames: 60 });
+      expect(timing!.starts![0]).toBeCloseTo(0.05, 9);
+      for (let i = 0; i < 60; i += 1) expect(timing!.starts![i]).toBeCloseTo(0.05 + i / 30, 6);
+      expect(timing!.end).toBeCloseTo(2.05, 6);
+    });
+
+    it('lists the frames of a screen recording that holds still between bursts', async () => {
+      // 60 fps bursts of 40 frames, each followed by a half-second hold.
+      const timing = await readFrameTiming(fixture('screen-recording.mov'));
+      expect(timing).toMatchObject({ constant: false, frames: 120 });
+      const starts = timing!.starts!;
+      expect(starts[40]! - starts[39]!).toBeCloseTo(0.5 + 1 / 60, 2);
+      expect(starts[2]! - starts[1]!).toBeCloseTo(1 / 60, 2);
     });
   });
 });

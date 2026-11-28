@@ -233,14 +233,28 @@ describe('transport controls', () => {
     await h.loadVideo();
   });
 
-  it('steps by whole seconds without leaving the clip', () => {
+  it('steps by whole seconds onto the centre of the frame reached, without leaving the clip', () => {
+    const video = h.el<HTMLVideoElement>('video');
+    // 1 s at 30 fps is exactly where frame 30 starts; the step lands inside it.
     h.click('fwd-second');
-    expect(h.el<HTMLInputElement>('scrub').value).toBe('1');
+    expect(video.currentTime).toBeCloseTo(30.5 / 30, 6);
     h.click('back-second');
-    expect(h.el<HTMLInputElement>('scrub').value).toBe('0');
-    // Already at zero — cannot go negative.
+    expect(video.currentTime).toBeCloseTo(0.5 / 30, 6);
+    // Already at the first frame — cannot go negative.
     h.click('back-second');
-    expect(h.el<HTMLInputElement>('scrub').value).toBe('0');
+    expect(video.currentTime).toBeCloseTo(0.5 / 30, 6);
+  });
+
+  it('keeps whole-second steps on frame centres at a fractional rate', async () => {
+    const ntsc = setup({ duration: 60, readFrameTiming: () => Promise.resolve({ fps: 30000 / 1001, constant: true, frames: 1798 }) });
+    await ntsc.loadVideo();
+    await tick();
+    const video = ntsc.el<HTMLVideoElement>('video');
+    for (let i = 0; i < 40; i += 1) {
+      ntsc.click('fwd-second');
+      // Adding 1 s to a centre drifts 3% of a frame per tap at 29.97 fps.
+      expect((video.currentTime * 30000) / 1001 % 1).toBeCloseTo(0.5, 6);
+    }
   });
 
   it('steps by single frames at the configured rate', () => {
@@ -617,6 +631,126 @@ describe('frame rate from the file', () => {
     h.click('fps-prev-std');
     expect(h.el<HTMLInputElement>('fps-input').value).toBe('25');
     expect(h.el('fps-hint').textContent).toBe('set by you');
+  });
+});
+
+describe('frame times from the file', () => {
+  // A screen recording: three quick frames, a half-second hold, then two more.
+  const starts = Float64Array.from([0, 0.02, 0.04, 0.54, 0.56]);
+  const table = () => () => Promise.resolve({ fps: 40, constant: false, frames: 5, starts, end: 0.58 });
+
+  /** Give the video presented-frame callbacks; the returned function paints a frame at `mediaTime(currentTime)`. */
+  function presentFrames(h: Harness, mediaTime: (currentTime: number) => number | undefined): () => void {
+    const video = h.el<HTMLVideoElement>('video');
+    const callbacks: VideoFrameRequestCallback[] = [];
+    video.requestVideoFrameCallback = (callback) => callbacks.push(callback);
+    return () => {
+      for (const callback of callbacks.splice(0)) {
+        callback(0, { mediaTime: mediaTime(video.currentTime) } as VideoFrameCallbackMetadata);
+      }
+    };
+  }
+
+  async function load(h: Harness): Promise<HTMLVideoElement> {
+    await h.loadVideo();
+    await tick();
+    return h.el<HTMLVideoElement>('video');
+  }
+
+  it('steps through the frames the file lists, so a hold is one frame', async () => {
+    const h = setup({ duration: 0.58, readFrameTiming: table() });
+    const video = await load(h);
+    for (let i = 0; i < 3; i += 1) h.click('fwd-frame');
+    expect(video.currentTime).toBeCloseTo(0.55, 9);
+    h.click('back-frame');
+    expect(video.currentTime).toBeCloseTo(0.29, 9);
+    expect(h.el('fps-hint').textContent).toBe('average of a varying rate, read from the video file');
+  });
+
+  it('captures each listed frame once in every-frame mode', async () => {
+    const h = setup({ duration: 0.58, readFrameTiming: table() });
+    await load(h);
+    h.click('mode-every');
+    expect(h.el('plan-summary').textContent).toMatch(/^5 frames/);
+    expect(h.el('every-frame-note').textContent).toContain('so how long that is varies too');
+  });
+
+  it('keeps the file\'s frame times while the picture matches them', async () => {
+    const h = setup({ duration: 0.58, readFrameTiming: table() });
+    const paint = presentFrames(h, (time) => {
+      let i = 0;
+      while (i + 1 < starts.length && starts[i + 1]! <= time + 1e-9) i += 1;
+      return starts[i];
+    });
+    const video = await load(h);
+    paint();
+    h.click('fwd-frame');
+    await tick();
+    paint();
+    h.click('fwd-frame');
+    expect(video.currentTime).toBeCloseTo(0.29, 9);
+  });
+
+  it('falls back to the frame rate when the picture shows a frame at a time the file does not list', async () => {
+    const h = setup({ duration: 0.58, readFrameTiming: table() });
+    const paint = presentFrames(h, (time) => time + 0.01);
+    const video = await load(h);
+    paint();
+    h.click('fwd-frame');
+    // One frame on an even 40 fps grid, not the file's 20 ms frame.
+    expect(video.currentTime).toBeCloseTo(1.5 / 40, 9);
+    h.click('mode-every');
+    expect(h.el('every-frame-note').textContent).toContain('some captures may repeat a frame');
+  });
+
+  it('only judges the table on a still picture with a frame time', async () => {
+    const h = setup({ duration: 0.58, readFrameTiming: table() });
+    const painted: { mediaTime?: number } = {};
+    const paint = presentFrames(h, () => painted.mediaTime);
+    const video = await load(h);
+    paint(); // no frame time given
+    h.click('play-toggle');
+    await tick();
+    h.media.emitMetadata();
+    painted.mediaTime = 0.3;
+    video.dispatchEvent(new Event('loadeddata'));
+    paint(); // playing: the playhead runs ahead of the painted frame
+    h.click('play-toggle');
+    h.click('fwd-frame');
+    expect(video.currentTime).toBeCloseTo(0.03, 9);
+  });
+
+  it('keeps the table when presented-frame callbacks are unavailable', async () => {
+    const h = setup({ duration: 0.58, readFrameTiming: table() });
+    h.el<HTMLVideoElement>('video').requestVideoFrameCallback = () => {
+      throw new Error('not supported');
+    };
+    const video = await load(h);
+    h.click('fwd-frame');
+    expect(video.currentTime).toBeCloseTo(0.03, 9);
+  });
+
+  it('steps on an even grid at a rate the user sets', async () => {
+    const h = setup({ duration: 0.58, readFrameTiming: table() });
+    const video = await load(h);
+    const fps = h.el<HTMLInputElement>('fps-input');
+    fps.value = '60';
+    fps.dispatchEvent(new Event('change'));
+    h.click('fwd-frame');
+    expect(video.currentTime).toBeCloseTo(1.5 / 60, 9);
+  });
+
+  it('forgets one clip\'s frame times when another is loaded', async () => {
+    let call = 0;
+    const h = setup({
+      duration: 0.58,
+      readFrameTiming: () => (call++ === 0 ? table()() : Promise.resolve(null)),
+    });
+    const video = await load(h);
+    await h.loadVideo('second.mov');
+    await tick();
+    h.click('fwd-frame');
+    expect(video.currentTime).toBeCloseTo(1.5 / 40, 9);
   });
 });
 
@@ -1007,7 +1141,7 @@ describe('grabbing a single frame', () => {
     expect(h.el('gallery-section').hidden).toBe(false);
     expect(h.el('gallery-count').textContent).toBe('1');
     expect(h.el('gallery').querySelectorAll('.tile')).toHaveLength(1);
-    expect(h.el('toast').textContent).toBe('Grabbed 0:01.000');
+    expect(h.el('toast').textContent).toBe('Grabbed 0:01.017');
   });
 
   it('records the encoding each frame was captured with', async () => {
@@ -1076,7 +1210,7 @@ describe('grabbing a duplicate frame', () => {
     await h.app.whenIdle();
 
     expect(h.app.store.count).toBe(2);
-    expect(h.el('toast').textContent).toBe('Grabbed 0:01.000');
+    expect(h.el('toast').textContent).toBe('Grabbed 0:01.017');
   });
 
   it('ignores the trailing tap of a stray double-tap', async () => {
@@ -1121,16 +1255,16 @@ describe('grabbing a duplicate frame', () => {
   });
 
   it('does not let a confirm carry over to a different frame', async () => {
-    h.click('grab-btn'); // warns about 0:01.000
+    h.click('grab-btn'); // warns about 0:01.017
     await h.app.whenIdle();
     timers.advance(DELIBERATE_PAUSE_MS);
 
-    h.click('fwd-second'); // now at 0:02.000, a frame of its own
+    h.click('fwd-second'); // now at 0:02.017, a frame of its own
     h.click('grab-btn');
     await h.app.whenIdle();
-    expect(h.el('toast').textContent).toBe('Grabbed 0:02.000');
+    expect(h.el('toast').textContent).toBe('Grabbed 0:02.017');
 
-    // That grab must not have left 0:01.000 armed.
+    // That grab must not have left 0:01.017 armed.
     h.click('back-second');
     h.click('grab-btn');
     await h.app.whenIdle();
@@ -1162,7 +1296,7 @@ describe('grabbing a duplicate frame', () => {
     await h.app.whenIdle();
 
     expect(h.app.store.count).toBe(2);
-    expect(h.el('toast').textContent).toBe('Grabbed 0:01.000');
+    expect(h.el('toast').textContent).toBe('Grabbed 0:01.017');
   });
 
   it('drops a pending confirm when a different video is loaded', async () => {
@@ -1555,7 +1689,7 @@ describe('gallery', () => {
   it('labels each tile with its timecode', async () => {
     const h = await withFrames(2);
     const times = [...h.el('gallery').querySelectorAll('.tile__time')].map((n) => n.textContent);
-    expect(times).toEqual(['0:01.000', '0:02.000']);
+    expect(times).toEqual(['0:01.017', '0:02.017']);
   });
 });
 
@@ -1584,7 +1718,7 @@ describe('frame viewer', () => {
 
     expect(h.el('viewer').hidden).toBe(false);
     expect(h.app.store.selectedCount).toBe(0);
-    expect(h.el('viewer-title').textContent).toBe('0:02.000 · 2 of 3');
+    expect(h.el('viewer-title').textContent).toBe('0:02.017 · 2 of 3');
     expect(h.el('viewer-meta').textContent).toBe('1920×1080 · JPG · 8 B');
     expect(document.body.classList.contains('is-locked')).toBe(true);
     expect(document.activeElement).toBe(h.el('viewer-close'));
@@ -1619,13 +1753,13 @@ describe('frame viewer', () => {
     const first = h.el<HTMLImageElement>('viewer-img').src;
 
     h.click('viewer-next');
-    expect(h.el('viewer-title').textContent).toBe('0:02.000 · 2 of 3');
+    expect(h.el('viewer-title').textContent).toBe('0:02.017 · 2 of 3');
     expect(h.revoked).toContain(first);
     h.click('viewer-next');
-    expect(h.el('viewer-title').textContent).toBe('0:03.000 · 3 of 3');
+    expect(h.el('viewer-title').textContent).toBe('0:03.017 · 3 of 3');
     expect(h.el<HTMLButtonElement>('viewer-next').disabled).toBe(true);
     h.click('viewer-prev');
-    expect(h.el('viewer-title').textContent).toBe('0:02.000 · 2 of 3');
+    expect(h.el('viewer-title').textContent).toBe('0:02.017 · 2 of 3');
   });
 
   it('follows the gallery order when sorted by sharpness', async () => {
@@ -1649,9 +1783,9 @@ describe('frame viewer', () => {
 
     open(h, 0);
     key('ArrowRight');
-    expect(h.el('viewer-title').textContent).toBe('0:02.000 · 2 of 2');
+    expect(h.el('viewer-title').textContent).toBe('0:02.017 · 2 of 2');
     key('ArrowLeft');
-    expect(h.el('viewer-title').textContent).toBe('0:01.000 · 1 of 2');
+    expect(h.el('viewer-title').textContent).toBe('0:01.017 · 1 of 2');
     key('a');
     expect(h.el('viewer').hidden).toBe(false);
     key('Escape');
@@ -1675,9 +1809,9 @@ describe('frame viewer', () => {
       const h = await withFrames(3);
       open(h, 0);
       swipe(h, { x: 300, y: 200 }, { x: 100, y: 210 });
-      expect(h.el('viewer-title').textContent).toBe('0:02.000 · 2 of 3');
+      expect(h.el('viewer-title').textContent).toBe('0:02.017 · 2 of 3');
       swipe(h, { x: 100, y: 200 }, { x: 300, y: 190 });
-      expect(h.el('viewer-title').textContent).toBe('0:01.000 · 1 of 3');
+      expect(h.el('viewer-title').textContent).toBe('0:01.017 · 1 of 3');
     });
 
     it('ignores short, vertical and multi-finger drags', async () => {
@@ -1695,7 +1829,7 @@ describe('frame viewer', () => {
       // A lift with nothing reported is ignored too.
       h.el('viewer-stage').dispatchEvent(touch('touchstart', [{ x: 300, y: 200 }]));
       h.el('viewer-stage').dispatchEvent(touch('touchend', []));
-      expect(h.el('viewer-title').textContent).toBe('0:01.000 · 1 of 3');
+      expect(h.el('viewer-title').textContent).toBe('0:01.017 · 1 of 3');
     });
 
     it('leaves a drag alone while the page is pinch-zoomed', async () => {
@@ -1704,7 +1838,7 @@ describe('frame viewer', () => {
       Object.defineProperty(window, 'visualViewport', { configurable: true, value: { scale: 2.5 } });
       swipe(h, { x: 300, y: 200 }, { x: 100, y: 200 });
       delete (window as unknown as Record<string, unknown>).visualViewport;
-      expect(h.el('viewer-title').textContent).toBe('0:01.000 · 1 of 3');
+      expect(h.el('viewer-title').textContent).toBe('0:01.017 · 1 of 3');
     });
   });
 
@@ -1727,16 +1861,16 @@ describe('frame viewer', () => {
     open(h, 1);
     h.click('viewer-delete');
     expect(h.app.store.count).toBe(2);
-    expect(h.el('viewer-title').textContent).toBe('0:03.000 · 2 of 2');
+    expect(h.el('viewer-title').textContent).toBe('0:03.017 · 2 of 2');
 
     h.click('viewer-delete');
-    expect(h.el('viewer-title').textContent).toBe('0:01.000 · 1 of 1');
+    expect(h.el('viewer-title').textContent).toBe('0:01.017 · 1 of 1');
 
     h.click('viewer-delete');
     expect(h.app.store.count).toBe(0);
     expect(h.el('viewer').hidden).toBe(true);
     // With the viewer gone the message has somewhere visible to go.
-    expect(h.el('toast').textContent).toBe('Deleted 0:01.000');
+    expect(h.el('toast').textContent).toBe('Deleted 0:01.017');
   });
 
   it('closes when its frame is removed from underneath it', async () => {
@@ -1768,7 +1902,7 @@ describe('frame viewer', () => {
     h.click('viewer-goto');
 
     expect(h.el('viewer').hidden).toBe(true);
-    expect(video.currentTime).toBe(1);
+    expect(video.currentTime).toBeCloseTo(30.5 / 30, 6);
     expect(h.media.playing()).toBe(false);
     expect(scrolled).toEqual([{ block: 'center' }]);
   });
@@ -1789,7 +1923,7 @@ describe('frame viewer', () => {
 
     expect(h.shareCalls).toHaveLength(1);
     expect(h.shareCalls[0]).toEqual([
-      { blob: h.app.store.all[2]!.blob, filename: 'My-Clip_001_00h00m03s000.jpg' },
+      { blob: h.app.store.all[2]!.blob, filename: 'My-Clip_001_00h00m03s017.jpg' },
     ]);
   });
 
@@ -1798,7 +1932,7 @@ describe('frame viewer', () => {
     open(h, 1);
     h.click('viewer-save');
     await h.app.whenIdle();
-    expect(h.downloads.map((d) => d.filename)).toEqual(['My-Clip_001_00h00m02s000.jpg']);
+    expect(h.downloads.map((d) => d.filename)).toEqual(['My-Clip_001_00h00m02s017.jpg']);
   });
 
   it('ignores its buttons once closed', async () => {
@@ -1875,7 +2009,7 @@ describe('sharpness in the gallery', () => {
     expect(scores[1]!).toBeGreaterThan(scores[2]!);
     expect(scores[2]!).toBeGreaterThan(scores[0]!);
     const label = h.el('gallery').querySelectorAll('.tile')[1]!.getAttribute('aria-label');
-    expect(label).toBe(`Frame at 0:02.000, sharpness ${scores[1]} of 100`);
+    expect(label).toBe(`Frame at 0:02.017, sharpness ${scores[1]} of 100`);
   });
 
   it('shows no badge when a frame could not be scored', async () => {
@@ -1891,7 +2025,7 @@ describe('sharpness in the gallery', () => {
 
   it('starts in time order', async () => {
     const h = await withScoredFrames();
-    expect(tileTimes(h)).toEqual(['0:01.000', '0:02.000', '0:03.000']);
+    expect(tileTimes(h)).toEqual(['0:01.017', '0:02.017', '0:03.017']);
     expect(h.el('sort-time').getAttribute('aria-checked')).toBe('true');
     expect(h.el('sort-sharp').getAttribute('aria-checked')).toBe('false');
   });
@@ -1900,7 +2034,7 @@ describe('sharpness in the gallery', () => {
     const h = await withScoredFrames();
 
     h.click('sort-sharp');
-    expect(tileTimes(h)).toEqual(['0:02.000', '0:03.000', '0:01.000']);
+    expect(tileTimes(h)).toEqual(['0:02.017', '0:03.017', '0:01.017']);
     const shown = badges(h);
     expect([...shown].sort((a, b) => b - a)).toEqual(shown);
     expect(h.el('sort-sharp').classList.contains('is-active')).toBe(true);
@@ -1908,7 +2042,7 @@ describe('sharpness in the gallery', () => {
     expect(h.el('sort-time').getAttribute('aria-checked')).toBe('false');
 
     h.click('sort-time');
-    expect(tileTimes(h)).toEqual(['0:01.000', '0:02.000', '0:03.000']);
+    expect(tileTimes(h)).toEqual(['0:01.017', '0:02.017', '0:03.017']);
     expect(h.el('sort-time').classList.contains('is-active')).toBe(true);
   });
 
@@ -1920,13 +2054,13 @@ describe('sharpness in the gallery', () => {
     h.click('fwd-second');
     h.click('grab-btn');
     await h.app.whenIdle();
-    expect(tileTimes(h)).toEqual(['0:02.000', '0:03.000', '0:01.000', '0:04.000']);
+    expect(tileTimes(h)).toEqual(['0:02.017', '0:03.017', '0:01.017', '0:04.017']);
   });
 
   it('leaves the store, and so export numbering, in time order', async () => {
     const h = await withScoredFrames();
     h.click('sort-sharp');
-    expect(h.app.store.all.map((f) => f.time)).toEqual([1, 2, 3]);
+    expect(h.app.store.all.map((f) => Math.round(f.time * 30 - 0.5))).toEqual([30, 60, 90]);
 
     h.click('download-zip');
     await h.app.whenIdle();
@@ -1938,7 +2072,7 @@ describe('sharpness in the gallery', () => {
     const h = await withScoredFrames();
     h.click('sort-sharp');
     h.el('gallery').querySelector<HTMLElement>('.tile')!.click();
-    expect(h.app.store.all.filter((f) => h.app.store.isSelected(f.id)).map((f) => f.time)).toEqual([2]);
+    expect(h.app.store.all.filter((f) => h.app.store.isSelected(f.id)).map((f) => Math.round(f.time * 30 - 0.5))).toEqual([60]);
   });
 });
 
@@ -1979,7 +2113,7 @@ describe('export', () => {
     await h.app.whenIdle();
 
     expect(h.downloads).toHaveLength(1);
-    expect(h.downloads[0]!.filename).toBe('My-Clip_001_00h00m01s000.jpg');
+    expect(h.downloads[0]!.filename).toBe('My-Clip_001_00h00m01s017.jpg');
     expect(h.el('toast').textContent).toBe('Saved 1 frame');
   });
 
@@ -2039,7 +2173,7 @@ describe('export', () => {
     h.click('download-zip');
     await h.app.whenIdle();
 
-    expect(h.downloads[0]!.filename).toBe('My-Clip_001_00h00m01s000.jpg');
+    expect(h.downloads[0]!.filename).toBe('My-Clip_001_00h00m01s017.jpg');
   });
 
   it('can be cancelled mid-package', async () => {
@@ -2099,7 +2233,7 @@ describe('export via the share sheet', () => {
 
     expect(h.downloads).toHaveLength(0);
     expect(h.shareCalls).toHaveLength(1);
-    expect(h.shareCalls[0]).toEqual([{ blob: h.app.store.all[0]!.blob, filename: 'My-Clip_001_00h00m01s000.jpg' }]);
+    expect(h.shareCalls[0]).toEqual([{ blob: h.app.store.all[0]!.blob, filename: 'My-Clip_001_00h00m01s017.jpg' }]);
     expect(h.el('toast').textContent).toBe('Shared 1 frame');
   });
 
@@ -2113,9 +2247,9 @@ describe('export via the share sheet', () => {
     const shared = h.shareCalls[0]!;
     expect(shared).toHaveLength(3);
     expect(shared.map((f) => f.filename)).toEqual([
-      'My-Clip_001_00h00m01s000.jpg',
-      'My-Clip_002_00h00m02s000.jpg',
-      'My-Clip_003_00h00m03s000.jpg',
+      'My-Clip_001_00h00m01s017.jpg',
+      'My-Clip_002_00h00m02s017.jpg',
+      'My-Clip_003_00h00m03s017.jpg',
     ]);
     // Every frame goes over as its own image — nothing gets zipped first.
     for (const file of shared) expect(file.blob.type).toBe('image/jpeg');
@@ -2129,7 +2263,7 @@ describe('export via the share sheet', () => {
 
     expect(h.shareCalls).toHaveLength(1);
     expect(h.downloads).toHaveLength(1);
-    expect(h.downloads[0]!.filename).toBe('My-Clip_001_00h00m01s000.jpg');
+    expect(h.downloads[0]!.filename).toBe('My-Clip_001_00h00m01s017.jpg');
     expect(h.el('toast').textContent).toBe('Saved 1 frame');
   });
 
