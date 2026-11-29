@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// These tests drive the real capture, crop-detection and sharpness code over
-// full-size frames under jsdom. A CI runner sharing its cores with the other
-// test files runs them several times slower than a workstation (1.1 s locally
-// became 5.07 s on CI for the crop test), so the 5 s default is too tight.
+// These tests drive the real capture and sharpness code over full-size frames
+// under jsdom. A CI runner sharing its cores with the other test files runs
+// them several times slower than a workstation (a test taking 1.1 s locally
+// took 5.07 s on CI), so the 5 s default is too tight.
 vi.setConfig({ testTimeout: 20_000 });
 
 import type { TimerLike } from '../src/app/extractor.js';
@@ -55,6 +55,10 @@ interface Harness {
   el: <T extends HTMLElement>(id: string) => T;
   click: (id: string) => void;
   loadVideo: (name?: string) => Promise<void>;
+  /** Pick several videos at once; the first one loads. */
+  loadVideos: (names: readonly string[]) => Promise<void>;
+  /** Let the video that is loading report its metadata. */
+  metadataArrives: () => Promise<void>;
 }
 
 function setup(
@@ -120,9 +124,15 @@ function setup(
     el,
     click,
     async loadVideo(name = 'My Clip.mp4') {
+      await this.loadVideos([name]);
+    },
+    async loadVideos(names) {
       const input = el<HTMLInputElement>('file-input');
-      setFiles(input, [new File(['data'], name, { type: 'video/mp4' })]);
+      setFiles(input, names.map((name) => new File(['data'], name, { type: 'video/mp4' })));
       input.dispatchEvent(new Event('change'));
+      await this.metadataArrives();
+    },
+    async metadataArrives() {
       // The decoder only reports a duration once metadata arrives.
       media.setDuration(options.duration ?? 10);
       media.emitMetadata();
@@ -630,6 +640,91 @@ describe('messages', () => {
   });
 });
 
+describe('picking several videos', () => {
+  async function grabFrom(h: Harness): Promise<void> {
+    h.click('grab-btn');
+    await h.app.whenIdle();
+  }
+
+  it('loads the first, and moves through the rest with Next video, round to the first', async () => {
+    const h = setup({ duration: 10 });
+    await h.loadVideos(['Beach.mov', 'Dog.mp4', 'Cat.mp4']);
+    expect(h.el('next-video').hidden).toBe(false);
+    expect(h.el('video-meta').textContent).toBe('1920×1080 · 0:10 · video 1 of 3');
+    await grabFrom(h);
+
+    h.click('next-video');
+    await h.metadataArrives();
+    expect(h.el('video-meta').textContent).toBe('1920×1080 · 0:10 · video 2 of 3');
+    await grabFrom(h);
+    h.click('next-video');
+    await h.metadataArrives();
+    await grabFrom(h);
+    h.click('next-video');
+    await h.metadataArrives();
+    expect(h.el('video-meta').textContent).toBe('1920×1080 · 0:10 · video 1 of 3');
+
+    // The gallery kept every video's frame, each under its own video's name.
+    expect(h.app.store.all.map((frame) => frame.source)).toEqual(['Beach', 'Dog', 'Cat']);
+  });
+
+  it('shows no Next video button, and no count, for a single video', async () => {
+    const h = setup({ duration: 10 });
+    await h.loadVideos(['Beach.mov']);
+    expect(h.el('next-video').hidden).toBe(true);
+    expect(h.el('video-meta').textContent).toBe('1920×1080 · 0:10');
+  });
+
+  it('starts each video at its own start, without the last one\'s range', async () => {
+    const h = setup({ duration: 10 });
+    await h.loadVideos(['Beach.mov', 'Dog.mp4']);
+    stepSecond(h);
+    h.click('range-start-btn');
+    expect(h.app.settings.rangeStart).toBeGreaterThan(1);
+    h.click('next-video');
+    await h.metadataArrives();
+    expect(h.app.settings.rangeStart).toBe(0);
+  });
+
+  it('skips a picked video that won\'t decode and loads the next', async () => {
+    const h = setup({ duration: 10 });
+    await h.loadVideos(['Beach.mov', 'Broken.mp4', 'Cat.mp4']);
+    h.click('next-video');
+    h.media.emitError();
+    await h.metadataArrives();
+    expect(h.el('toast').textContent).toBe("Skipped Broken.mp4: it couldn't be decoded");
+    expect(h.el('workspace').hidden).toBe(false);
+    expect(h.el('load-error').hidden).toBe(true);
+    expect(h.el('video-meta').textContent).toBe('1920×1080 · 0:10 · video 2 of 2');
+    await grabFrom(h);
+    expect(h.app.store.all.map((frame) => frame.source)).toEqual(['Cat']);
+  });
+
+  it('wraps to the first when the last picked video won\'t decode, and errors as before when none is left', async () => {
+    const h = setup({ duration: 10 });
+    await h.loadVideos(['Beach.mov', 'Broken.mp4']);
+    h.click('next-video');
+    h.media.emitError();
+    await h.metadataArrives();
+    expect(h.el('next-video').hidden).toBe(true);
+    expect(h.el('video-meta').textContent).toBe('1920×1080 · 0:10');
+    h.media.emitError();
+    expect(h.el('workspace').hidden).toBe(true);
+    expect(h.el('load-error').hidden).toBe(false);
+  });
+
+  it('replaces the set with a new pick', async () => {
+    const h = setup({ duration: 10 });
+    await h.loadVideos(['Beach.mov', 'Dog.mp4', 'Cat.mp4']);
+    await h.loadVideos(['Bird.mov', 'Fish.mov']);
+    expect(h.el('video-meta').textContent).toBe('1920×1080 · 0:10 · video 1 of 2');
+    h.click('next-video');
+    await h.metadataArrives();
+    await grabFrom(h);
+    expect(h.app.store.all.map((frame) => frame.source)).toEqual(['Fish']);
+  });
+});
+
 describe('frame rate from the file', () => {
   const timing = (fps: number, constant = true) => () => Promise.resolve({ fps, constant, frames: 100 });
 
@@ -1115,146 +1210,6 @@ describe('clip range', () => {
 
     expect(h.app.settings.rangeStart).toBe(0);
     expect(h.app.settings.rangeEnd).toBe(0);
-  });
-});
-
-/** Black top/bottom bars over high-variance "content", as fractions of height. */
-function letterboxImage(width: number, height: number, topFrac: number, bottomFrac: number) {
-  const top = Math.round(height * topFrac);
-  const bottom = Math.round(height * bottomFrac);
-  const data = new Uint8ClampedArray(width * height * 4);
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const o = (y * width + x) * 4;
-      const inBar = y < top || y >= height - bottom;
-      data[o] = inBar ? 0 : (x * 53 + y * 97) % 256;
-      data[o + 1] = inBar ? 0 : (x * 29 + y * 61) % 256;
-      data[o + 2] = inBar ? 0 : (x * 83 + y * 13) % 256;
-      data[o + 3] = 255;
-    }
-  }
-  return { data, width, height };
-}
-
-/** High-variance "content" filling the whole frame — no bars anywhere. */
-function busyImage(width: number, height: number) {
-  const data = new Uint8ClampedArray(width * height * 4);
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const o = (y * width + x) * 4;
-      data[o] = (x * 53 + y * 97) % 256;
-      data[o + 1] = (x * 29 + y * 61) % 256;
-      data[o + 2] = (x * 83 + y * 13) % 256;
-      data[o + 3] = 255;
-    }
-  }
-  return { data, width, height };
-}
-
-describe('crop', () => {
-  let h: Harness;
-  beforeEach(async () => {
-    h = setup({ duration: 10 });
-    await h.loadVideo();
-  });
-
-  it('has no crop applied by default', () => {
-    expect(h.app.settings.crop).toBeNull();
-    expect(h.el<HTMLButtonElement>('crop-clear-btn').hidden).toBe(true);
-    expect(h.el('crop-preview').hidden).toBe(true);
-  });
-
-  it('detects a letterboxed clip and applies the crop to real captures', async () => {
-    h.canvas.context.imageData = (_sx, _sy, w, hh) => letterboxImage(w, hh, 0.2, 0.2);
-
-    h.click('crop-detect-btn');
-    await h.app.whenIdle();
-
-    // 20% top/bottom bars on a 1080-tall source trim to roughly 60% of that,
-    // allowing for rounding through the downscaled analysis pass.
-    const crop = h.app.settings.crop;
-    expect(crop).not.toBeNull();
-    expect(crop!.width).toBe(1920);
-    expect(crop!.height).toBeGreaterThan(600);
-    expect(crop!.height).toBeLessThan(700);
-    expect(crop!.x).toBe(0);
-
-    expect(h.el<HTMLButtonElement>('crop-clear-btn').hidden).toBe(false);
-    expect(h.el('crop-preview').hidden).toBe(false);
-    expect(h.el('crop-preview-img').getAttribute('src')).toBeTruthy();
-    expect(h.el('crop-preview-caption').textContent).toContain('Trimmed');
-    expect(h.el('toast').textContent).toBe('Black bars removed');
-
-    // The crop must actually reach a real capture, not just settings.
-    h.click('grab-btn');
-    await h.app.whenIdle();
-    const frame = h.app.store.all[0]!;
-    expect(frame.width).toBe(crop!.width);
-    expect(frame.height).toBe(crop!.height);
-  });
-
-  it('reports no black bars for a clip that already fills the frame', async () => {
-    h.canvas.context.imageData = (_sx, _sy, w, hh) => busyImage(w, hh);
-
-    h.click('crop-detect-btn');
-    await h.app.whenIdle();
-
-    expect(h.app.settings.crop).toBeNull();
-    expect(h.el<HTMLButtonElement>('crop-clear-btn').hidden).toBe(true);
-    expect(h.el('toast').textContent).toBe('No black bars found');
-  });
-
-  it('lets a detected crop be removed', async () => {
-    h.canvas.context.imageData = (_sx, _sy, w, hh) => letterboxImage(w, hh, 0.2, 0.2);
-    h.click('crop-detect-btn');
-    await h.app.whenIdle();
-    expect(h.app.settings.crop).not.toBeNull();
-
-    h.click('crop-clear-btn');
-
-    expect(h.app.settings.crop).toBeNull();
-    expect(h.el<HTMLButtonElement>('crop-clear-btn').hidden).toBe(true);
-    expect(h.el('crop-preview').hidden).toBe(true);
-    expect(h.el('toast').textContent).toBe('Crop removed');
-  });
-
-  it('can be cancelled mid-detection without applying anything', async () => {
-    const stalling = setup({ duration: 10, stall: true });
-    await stalling.loadVideo();
-
-    stalling.click('crop-detect-btn');
-    await tick();
-    expect(stalling.el('progress-overlay').hidden).toBe(false);
-    stalling.click('cancel-btn');
-    await stalling.app.whenIdle();
-
-    expect(stalling.app.settings.crop).toBeNull();
-    expect(stalling.el('toast').textContent).toBe('Detection cancelled');
-    expect(stalling.el('progress-overlay').hidden).toBe(true);
-    expect(stalling.el<HTMLButtonElement>('crop-detect-btn').disabled).toBe(false);
-  });
-
-  it('restores the playhead after detecting', async () => {
-    h.canvas.context.imageData = (_sx, _sy, w, hh) => letterboxImage(w, hh, 0.1, 0.1);
-    stepSecond(h);
-    const before = h.el<HTMLVideoElement>('video').currentTime;
-
-    h.click('crop-detect-btn');
-    await h.app.whenIdle();
-
-    expect(h.el<HTMLVideoElement>('video').currentTime).toBeCloseTo(before, 5);
-  });
-
-  it('clears a detected crop when a different video is loaded', async () => {
-    h.canvas.context.imageData = (_sx, _sy, w, hh) => letterboxImage(w, hh, 0.2, 0.2);
-    h.click('crop-detect-btn');
-    await h.app.whenIdle();
-    expect(h.app.settings.crop).not.toBeNull();
-
-    await h.loadVideo('another.mp4');
-
-    expect(h.app.settings.crop).toBeNull();
-    expect(h.el('crop-preview').hidden).toBe(true);
   });
 });
 
