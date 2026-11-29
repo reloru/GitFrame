@@ -51,22 +51,11 @@ describe('outputSignature', () => {
     expect(outputSignature(createSettings({ formatId: 'png' }))).not.toBe(signature);
     expect(outputSignature(createSettings({ maxEdge: 720 }))).not.toBe(signature);
     expect(outputSignature(createSettings({ quality: 0.5 }))).not.toBe(signature);
-    expect(
-      outputSignature(createSettings({ crop: { x: 0, y: 140, width: 1920, height: 800 } })),
-    ).not.toBe(signature);
   });
 
   it('ignores quality for a lossless format, which does not use it', () => {
     expect(outputSignature(createSettings({ formatId: 'png', quality: 0.4 }))).toBe(
       outputSignature(createSettings({ formatId: 'png', quality: 0.9 })),
-    );
-  });
-
-  it('separates two different crops of the same output size', () => {
-    expect(
-      outputSignature(createSettings({ crop: { x: 0, y: 0, width: 100, height: 100 } })),
-    ).not.toBe(
-      outputSignature(createSettings({ crop: { x: 50, y: 50, width: 100, height: 100 } })),
     );
   });
 });

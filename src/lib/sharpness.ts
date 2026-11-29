@@ -23,7 +23,12 @@
  * blur the metric is measuring — in place.
  */
 
-import type { RGBAImage } from './detect.js';
+/** RGBA pixels, exactly what CanvasRenderingContext2D.getImageData() hands back. */
+export interface RGBAImage {
+  readonly data: Uint8ClampedArray | Uint8Array;
+  readonly width: number;
+  readonly height: number;
+}
 
 /** Length of the paper's re-blurring filter, h_v = 1/9 · [1 1 1 1 1 1 1 1 1]. */
 export const BLUR_TAPS = 9;

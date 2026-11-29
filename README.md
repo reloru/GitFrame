@@ -62,7 +62,9 @@ The mobile requirements drove most of the design:
 - Duplicate grabs are flagged before they land: a frame already in the gallery
   warns instead of capturing, and a second tap within the window keeps it anyway
 - PNG, JPG, or WebP output with a quality slider and longest-edge downscaling
-- One-tap removal of letterbox and pillarbox bars
+- Pick several videos at once from Photos or Files; Next video loads the next
+  one (round to the first after the last), and the gallery keeps every
+  video's frames, each saved under its own video's name
 - A sharpness score on every frame, and a gallery order that puts the sharpest first
 - A full-screen viewer: tap the arrows in a tile's corner to see the frame at
   full size, page or swipe through the gallery, pinch to zoom, select, save or

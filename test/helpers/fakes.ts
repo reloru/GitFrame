@@ -1,7 +1,7 @@
 /** Test doubles for the browser APIs the app depends on. */
 
 import type { Canvas2dLike, CanvasLike, TimerLike, VideoLike } from '../../src/app/extractor.js';
-import type { RGBAImage } from '../../src/lib/detect.js';
+import type { RGBAImage } from '../../src/lib/sharpness.js';
 
 type FrameCallback = (now: number, metadata?: { readonly mediaTime?: number }) => void;
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { RGBAImage } from '../src/lib/detect.js';
+import type { RGBAImage } from '../src/lib/sharpness.js';
 import { blurEffect, bySharpness, sharpnessScore } from '../src/lib/sharpness.js';
 
 const W = 64;

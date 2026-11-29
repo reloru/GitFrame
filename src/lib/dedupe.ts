@@ -58,13 +58,10 @@ export function videoKeyFor(source: VideoSource | null | undefined): string {
 export function outputSignature(settings: Settings): string {
   const format = formatById(settings.formatId);
   const quality = qualityFor(format, settings.quality);
-  const crop = settings.crop
-    ? `${settings.crop.x},${settings.crop.y},${settings.crop.width},${settings.crop.height}`
-    : 'none';
   return `${format.id}:${quality === undefined ? '-' : quality.toFixed(2)}:${Math.max(
     0,
     Math.floor(settings.maxEdge),
-  )}:${crop}`;
+  )}`;
 }
 
 /** The parts of a capture that decide whether it duplicates another. */

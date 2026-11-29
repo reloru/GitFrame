@@ -6,7 +6,6 @@
  * network, and nothing is persisted — see `lib/settings.ts`.
  */
 
-import { buildConsensusCrop, type ConsensusCrop } from '../lib/crop.js';
 import {
   type GrabIdentity,
   isSameGrab,
@@ -51,16 +50,9 @@ import {
   type VideoLike,
   createCanvasRenderer,
   extractFrames,
-  sampleVoids,
   seekTo,
 } from './extractor.js';
 
-/** How many frames to sample across the clip when detecting black bars. */
-const CROP_SAMPLE_COUNT = 12;
-/** Longest edge of the crop preview thumbnail. */
-const CROP_PREVIEW_MAX_EDGE = 240;
-/** Per-side spread (native px) across samples worth calling out as "varies by scene". */
-const CROP_SPREAD_NOTABLE_PX = 12;
 /** What the frame-rate field's hint says, by where the value came from. */
 const FPS_HINTS = {
   default: 'used by the frame-step buttons',
@@ -209,11 +201,6 @@ export function createApp(deps: UiDeps): AppHandle {
     quality: must<HTMLInputElement>(doc, 'quality'),
     qualityValue: must<HTMLElement>(doc, 'quality-value'),
     sizeGroup: must<HTMLElement>(doc, 'size-group'),
-    cropDetectBtn: must<HTMLButtonElement>(doc, 'crop-detect-btn'),
-    cropClearBtn: must<HTMLButtonElement>(doc, 'crop-clear-btn'),
-    cropPreview: must<HTMLElement>(doc, 'crop-preview'),
-    cropPreviewImg: must<HTMLImageElement>(doc, 'crop-preview-img'),
-    cropPreviewCaption: must<HTMLElement>(doc, 'crop-preview-caption'),
     fpsInput: must<HTMLInputElement>(doc, 'fps-input'),
     fpsMinus: must<HTMLButtonElement>(doc, 'fps-minus'),
     fpsPlus: must<HTMLButtonElement>(doc, 'fps-plus'),
@@ -221,6 +208,7 @@ export function createApp(deps: UiDeps): AppHandle {
     fpsNextStd: must<HTMLButtonElement>(doc, 'fps-next-std'),
     fpsHint: must<HTMLElement>(doc, 'fps-hint'),
     changeVideo: must<HTMLButtonElement>(doc, 'change-video'),
+    nextVideo: must<HTMLButtonElement>(doc, 'next-video'),
     gallerySection: must<HTMLElement>(doc, 'gallery-section'),
     gallery: must<HTMLElement>(doc, 'gallery'),
     galleryCount: must<HTMLElement>(doc, 'gallery-count'),
@@ -255,7 +243,6 @@ export function createApp(deps: UiDeps): AppHandle {
   const video = el.video as unknown as VideoLike & HTMLVideoElement;
   const cleanups: Array<() => void> = [];
   let sourceUrl: string | null = null;
-  let cropPreviewUrl: string | null = null;
   let baseName = 'frame';
   let busy: Promise<void> = Promise.resolve();
   let abort: AbortController | null = null;
@@ -432,7 +419,6 @@ export function createApp(deps: UiDeps): AppHandle {
     renderEveryFrameNote();
 
     renderRange();
-    renderCrop();
     renderPlanSummary();
     // A frame table arriving or being dropped changes what the clock reads.
     if (!scrubbing) renderClock(queuedSeek ?? video.currentTime);
@@ -572,17 +558,9 @@ export function createApp(deps: UiDeps): AppHandle {
     el.rangeEndBtn.classList.toggle('is-invalid', !isRangeValid());
   }
 
-  function renderCrop(): void {
-    el.cropClearBtn.hidden = !settings.crop;
-    el.cropPreview.hidden = !cropPreviewUrl;
-  }
-
-  /** Output frame size given the current crop and longest-edge setting. */
+  /** Output frame size given the longest-edge setting. */
   function outputSize(): { width: number; height: number } {
-    const source = settings.crop
-      ? { width: settings.crop.width, height: settings.crop.height }
-      : { width: video.videoWidth, height: video.videoHeight };
-    return fitToMaxEdge(source, settings.maxEdge);
+    return fitToMaxEdge({ width: video.videoWidth, height: video.videoHeight }, settings.maxEdge);
   }
 
   function currentPlan(): ReturnType<typeof buildPlan> {
@@ -723,14 +701,6 @@ export function createApp(deps: UiDeps): AppHandle {
     }
   }
 
-  function releaseCropPreview(): void {
-    if (cropPreviewUrl) {
-      deps.revokeObjectURL(cropPreviewUrl);
-      cropPreviewUrl = null;
-    }
-    el.cropPreviewImg.removeAttribute('src');
-  }
-
   function loadFile(file: File): void {
     clearError();
     releaseSource();
@@ -743,13 +713,10 @@ export function createApp(deps: UiDeps): AppHandle {
     asleep = false;
     // Whatever was armed belonged to the old timeline.
     disarmDuplicate();
-    // A trim range and a detected crop are both properties of the clip they
-    // were set on, not a lasting preference — carrying either into an
-    // unrelated video would silently clip it in a way the user never asked for.
+    // A trim range is a property of the clip it was set on, not a lasting
+    // preference: carried into an unrelated video it would silently clip it.
     settings.rangeStart = 0;
     settings.rangeEnd = 0;
-    settings.crop = null;
-    releaseCropPreview();
     void applyFrameTiming(file, videoKey);
     video.src = sourceUrl;
     try {
@@ -803,9 +770,30 @@ export function createApp(deps: UiDeps): AppHandle {
     el.fileInput.click();
   });
 
+  /**
+   * The videos picked together, and which one is loaded. These are only
+   * references to the files: a video is read when it is loaded, not before.
+   */
+  let picked: File[] = [];
+  let pickedIndex = 0;
+
+  function loadPicked(index: number): void {
+    pickedIndex = index;
+    el.nextVideo.hidden = picked.length < 2;
+    loadFile(picked[index]!);
+  }
+
   on(el.fileInput, 'change', () => {
-    const file = el.fileInput.files?.[0];
-    if (file) loadFile(file);
+    const files = Array.from(el.fileInput.files ?? []);
+    if (files.length === 0) return;
+    picked = files;
+    loadPicked(0);
+  });
+
+  /** On to the next of the picked videos, round to the first after the last. */
+  on(el.nextVideo, 'click', () => {
+    if (picked.length < 2) return;
+    loadPicked((pickedIndex + 1) % picked.length);
   });
 
   on(video, 'loadedmetadata', () => {
@@ -813,13 +801,22 @@ export function createApp(deps: UiDeps): AppHandle {
     // To the millisecond, like the clock beside it: rounded to whole seconds a
     // 6.5 s clip read 0:07, which no frame of it ever reaches.
     el.timeTotal.textContent = formatTimecode(video.duration || 0);
+    const position = picked.length > 1 ? ` · video ${pickedIndex + 1} of ${picked.length}` : '';
     el.videoMeta.textContent = `${video.videoWidth}×${video.videoHeight} · ${formatShortDuration(
       video.duration || 0,
-    )}`;
+    )}${position}`;
     renderSettings();
   });
 
   on(video, 'error', () => {
+    // One of several picked videos that won't play is dropped from the set,
+    // and the next one loads, rather than ending the session on it.
+    if (picked.length > 1) {
+      const [skipped] = picked.splice(pickedIndex, 1);
+      toast(`Skipped ${skipped!.name}: it couldn't be decoded`);
+      loadPicked(pickedIndex % picked.length);
+      return;
+    }
     el.emptyState.hidden = false;
     el.workspace.hidden = true;
     showError("That file couldn't be decoded. Try a different video.");
@@ -1116,7 +1113,6 @@ export function createApp(deps: UiDeps): AppHandle {
       maxEdge,
       thumbEdge,
       ...(deps.createCanvas ? { createCanvas: deps.createCanvas } : {}),
-      ...(settings.crop ? { crop: settings.crop } : {}),
     });
   }
 
@@ -1318,7 +1314,7 @@ export function createApp(deps: UiDeps): AppHandle {
     // A batch never asks — a confirmation sheet part-way through a few hundred
     // frames would be unusable on a phone. Only captures that would be
     // identical are dropped, before the run starts, which also saves the seek
-    // and the encode for each. Re-running after changing format, size or crop
+    // and the encode for each. Re-running after changing format or size
     // is a deliberate request for a different rendering of those moments, so
     // those are captured rather than skipped; the single-frame path warns about
     // them instead, where one extra tap is a fair price for the choice.
@@ -1464,142 +1460,6 @@ export function createApp(deps: UiDeps): AppHandle {
       await awake;
       await runExtraction();
     });
-  });
-
-  /* ---------------------------------------------------------------- */
-  /* Crop                                                              */
-  /* ---------------------------------------------------------------- */
-
-  /** Render one cropped frame as a small preview, via the exact renderer real captures use. */
-  async function renderCropPreview(consensus: ConsensusCrop): Promise<void> {
-    if (!consensus.crop) return;
-    try {
-      const renderer = makeRenderer(CROP_PREVIEW_MAX_EDGE);
-      const { blob } = await renderer.render(video);
-      releaseCropPreview();
-      cropPreviewUrl = deps.createObjectURL(blob);
-      el.cropPreviewImg.src = cropPreviewUrl;
-      el.cropPreviewCaption.textContent = describeCropCaption(
-        consensus,
-        video.videoWidth,
-        video.videoHeight,
-      );
-    } catch {
-      // The preview is a nice-to-have; a failure here doesn't affect the crop
-      // itself, which is already applied to real captures.
-      releaseCropPreview();
-    }
-  }
-
-  function describeCropCaption(
-    consensus: ConsensusCrop,
-    nativeWidth: number,
-    nativeHeight: number,
-  ): string {
-    const crop = consensus.crop;
-    if (!crop) return 'No black bars found';
-
-    const top = crop.y;
-    const left = crop.x;
-    const bottom = nativeHeight - crop.height - crop.y;
-    const right = nativeWidth - crop.width - crop.x;
-
-    const bits: string[] = [];
-    if (top > 0 || bottom > 0) {
-      bits.push(top === bottom ? `${top}px top/bottom` : `${top}px top, ${bottom}px bottom`);
-    }
-    if (left > 0 || right > 0) {
-      bits.push(left === right ? `${left}px left/right` : `${left}px left, ${right}px right`);
-    }
-
-    // Bars that measure noticeably differently frame to frame usually mean
-    // something (e.g. burned-in subtitles) lives inside them.
-    const varies = (['top', 'bottom', 'left', 'right'] as const).some(
-      (side) => consensus.spreadPx[side] >= CROP_SPREAD_NOTABLE_PX,
-    );
-
-    const trimmed = bits.length > 0 ? `Trimmed ${bits.join(' · ')}` : 'Trimmed';
-    return `${trimmed} · ${crop.width}×${crop.height}${varies ? ' · varies by scene' : ''}`;
-  }
-
-  async function runDetectCrop(): Promise<void> {
-    const plan = buildPlan({
-      mode: 'count',
-      duration: Number.isFinite(video.duration) ? video.duration : 0,
-      count: CROP_SAMPLE_COUNT,
-      timeline: timeline(),
-    });
-    if (plan.times.length === 0) {
-      toast('Load a video first');
-      return;
-    }
-
-    pausePlayback();
-    const resumeAt = video.currentTime;
-    abort = new AbortController();
-    openOverlay('Checking for black bars…');
-    setProgress(0, plan.times.length);
-    el.cropDetectBtn.disabled = true;
-
-    try {
-      const sampled = await sampleVoids({
-        video,
-        times: plan.times,
-        signal: abort.signal,
-        timers,
-        ...(deps.createCanvas ? { createCanvas: deps.createCanvas } : {}),
-        ...(deps.yieldToUi ? { yieldToUi: deps.yieldToUi } : {}),
-        onProgress: (progress) => setProgress(progress.completed, progress.total),
-      });
-
-      if (sampled.cancelled) {
-        toast('Detection cancelled');
-        return;
-      }
-
-      const consensus = buildConsensusCrop(sampled.results, {
-        width: video.videoWidth,
-        height: video.videoHeight,
-      });
-
-      if (!consensus.hasVoid || !consensus.crop) {
-        settings.crop = null;
-        releaseCropPreview();
-        toast('No black bars found');
-        return;
-      }
-
-      settings.crop = consensus.crop;
-      await renderCropPreview(consensus);
-      toast('Black bars removed');
-    } catch (error) {
-      toast(error instanceof Error ? error.message : 'Could not check for black bars');
-    } finally {
-      abort = null;
-      closeOverlay();
-      el.cropDetectBtn.disabled = false;
-      try {
-        await seekTo(video, resumeAt, { timers, timeoutMs: 2000 });
-      } catch {
-        // Not worth surfacing — detection already finished either way.
-      }
-      renderSettings();
-    }
-  }
-
-  on(el.cropDetectBtn, 'click', () => {
-    const awake = wake();
-    void track(async () => {
-      await awake;
-      await runDetectCrop();
-    });
-  });
-
-  on(el.cropClearBtn, 'click', () => {
-    settings.crop = null;
-    releaseCropPreview();
-    renderSettings();
-    toast('Crop removed');
   });
 
   /* ---------------------------------------------------------------- */
@@ -2058,7 +1918,6 @@ export function createApp(deps: UiDeps): AppHandle {
       timers.clearTimeout(clearTimer);
       releaseViewerImage();
       releaseSource();
-      releaseCropPreview();
       store.clear();
       for (const cleanup of cleanups) cleanup();
       cleanups.length = 0;
