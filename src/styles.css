@@ -158,6 +158,28 @@ main {
   outline-offset: 2px;
 }
 
+/* Feedback for "Next video": a quick pulse ring and colour flash. */
+@keyframes btn-tap {
+  0% {
+    transform: scale(0.94);
+    background: var(--primary);
+    color: #fff;
+    box-shadow: 0 0 0 0 var(--primary);
+  }
+  60% {
+    transform: scale(1.04);
+    box-shadow: 0 0 0 10px transparent;
+  }
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+.btn.is-tapped {
+  animation: btn-tap 0.45s ease-out;
+}
+
 .btn--primary {
   background: var(--primary);
   border-color: var(--primary);
