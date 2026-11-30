@@ -794,7 +794,13 @@ export function createApp(deps: UiDeps): AppHandle {
   on(el.nextVideo, 'click', () => {
     if (picked.length < 2) return;
     loadPicked((pickedIndex + 1) % picked.length);
+    // Visible proof of the tap: the button pulses and a toast names the video.
+    el.nextVideo.classList.remove('is-tapped');
+    void el.nextVideo.offsetWidth;
+    el.nextVideo.classList.add('is-tapped');
+    toast(`Video ${pickedIndex + 1} of ${picked.length}`);
   });
+  on(el.nextVideo, 'animationend', () => el.nextVideo.classList.remove('is-tapped'));
 
   on(video, 'loadedmetadata', () => {
     el.scrub.max = String(Math.max(0.001, video.duration || 0));
