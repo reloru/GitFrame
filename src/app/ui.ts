@@ -1485,6 +1485,7 @@ export function createApp(deps: UiDeps): AppHandle {
         timers,
         ...(deps.yieldToUi ? { yieldToUi: deps.yieldToUi } : {}),
         isSuspended: isHidden,
+        isHeld: () => isHidden() || asleep,
         gate: async () => {
           if (!isHidden() && !asleep) return;
           const heldFrom = now();

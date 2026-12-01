@@ -67,10 +67,18 @@ export function blurEffect(image: RGBAImage): number | null {
   return Math.max(vertical ?? 0, horizontal ?? 0);
 }
 
-/** 3×3 median, edge samples repeated past the border. */
+/**
+ * 3×3 median, edge samples repeated past the border.
+ *
+ * The median of each window comes from a fixed 19-exchange network (the
+ * `opt_med9` network in N. Devillard, "Fast median search: an ANSI C
+ * implementation", 1998), written out on local variables. This runs once per
+ * pixel at scoring size, over half a million times a frame, so the exchanges
+ * are inlined: as calls to a helper they were the largest single cost of a
+ * batch run.
+ */
 function median3x3(src: Float32Array, width: number, height: number): Float32Array {
   const out = new Float32Array(src.length);
-  const p = new Float32Array(9);
   for (let y = 0; y < height; y += 1) {
     const up = Math.max(0, y - 1) * width;
     const mid = y * width;
@@ -78,33 +86,33 @@ function median3x3(src: Float32Array, width: number, height: number): Float32Arr
     for (let x = 0; x < width; x += 1) {
       const l = x > 0 ? x - 1 : 0;
       const r = x < width - 1 ? x + 1 : x;
-      p[0] = src[up + l]!; p[1] = src[up + x]!; p[2] = src[up + r]!;
-      p[3] = src[mid + l]!; p[4] = src[mid + x]!; p[5] = src[mid + r]!;
-      p[6] = src[down + l]!; p[7] = src[down + x]!; p[8] = src[down + r]!;
-      out[mid + x] = median9(p);
+      let p0 = src[up + l]!, p1 = src[up + x]!, p2 = src[up + r]!;
+      let p3 = src[mid + l]!, p4 = src[mid + x]!, p5 = src[mid + r]!;
+      let p6 = src[down + l]!, p7 = src[down + x]!, p8 = src[down + r]!;
+      let t: number;
+      if (p1 > p2) { t = p1; p1 = p2; p2 = t; }
+      if (p4 > p5) { t = p4; p4 = p5; p5 = t; }
+      if (p7 > p8) { t = p7; p7 = p8; p8 = t; }
+      if (p0 > p1) { t = p0; p0 = p1; p1 = t; }
+      if (p3 > p4) { t = p3; p3 = p4; p4 = t; }
+      if (p6 > p7) { t = p6; p6 = p7; p7 = t; }
+      if (p1 > p2) { t = p1; p1 = p2; p2 = t; }
+      if (p4 > p5) { t = p4; p4 = p5; p5 = t; }
+      if (p7 > p8) { t = p7; p7 = p8; p8 = t; }
+      if (p0 > p3) { t = p0; p0 = p3; p3 = t; }
+      if (p5 > p8) { t = p5; p5 = p8; p8 = t; }
+      if (p4 > p7) { t = p4; p4 = p7; p7 = t; }
+      if (p3 > p6) { t = p3; p3 = p6; p6 = t; }
+      if (p1 > p4) { t = p1; p1 = p4; p4 = t; }
+      if (p2 > p5) { t = p2; p2 = p5; p5 = t; }
+      if (p4 > p7) { t = p4; p4 = p7; p7 = t; }
+      if (p4 > p2) { t = p4; p4 = p2; p2 = t; }
+      if (p6 > p4) { t = p6; p6 = p4; p4 = t; }
+      if (p4 > p2) { t = p4; p4 = p2; p2 = t; }
+      out[mid + x] = p4;
     }
   }
   return out;
-}
-
-/**
- * Median of nine values with a fixed 19-exchange network (the `opt_med9`
- * network in N. Devillard, "Fast median search: an ANSI C implementation",
- * 1998). Reorders `p` in place.
- */
-function median9(p: Float32Array): number {
-  const sort = (a: number, b: number): void => {
-    if (p[a]! > p[b]!) {
-      const t = p[a]!;
-      p[a] = p[b]!;
-      p[b] = t;
-    }
-  };
-  sort(1, 2); sort(4, 5); sort(7, 8); sort(0, 1); sort(3, 4); sort(6, 7);
-  sort(1, 2); sort(4, 5); sort(7, 8); sort(0, 3); sort(5, 8); sort(4, 7);
-  sort(3, 6); sort(1, 4); sort(2, 5); sort(4, 7); sort(4, 2); sort(6, 4);
-  sort(4, 2);
-  return p[4]!;
 }
 
 /**
