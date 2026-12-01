@@ -246,7 +246,9 @@ export async function seekTo(
   options: SeekOptions = {},
 ): Promise<void> {
   throwIfAborted(options.signal);
-  await ensureMetadata(video, options);
+  // Awaited only when needed: with metadata in, the seek starts before this
+  // function first yields, so a caller can start it and carry on working.
+  if (video.readyState < HAVE_METADATA) await ensureMetadata(video, options);
 
   const alreadyThere =
     Math.abs(video.currentTime - time) < SEEK_EPSILON && video.readyState >= HAVE_CURRENT_DATA;
@@ -302,6 +304,13 @@ export interface RenderResult {
 
 export interface FrameRenderer {
   render(video: VideoLike): Promise<RenderResult>;
+  /**
+   * Copy the frame on show into the renderer, synchronously, and hand back
+   * the rest of the work (scoring and encoding). Once this returns, the video
+   * is free to move: a batch run seeks to the next frame while this one is
+   * still being finished. Optional, so a renderer can offer only `render`.
+   */
+  capture?(video: VideoLike): () => Promise<RenderResult>;
 }
 
 export interface RendererOptions {
@@ -343,7 +352,8 @@ export function createCanvasRenderer(options: RendererOptions): FrameRenderer {
   const thumbEdge = options.thumbEdge ?? 0;
   const quality = qualityFor(options.format, options.quality);
 
-  function measureSharpness(video: VideoLike, source: Size): number | null {
+  /** Draw the frame at scoring size. Returns the context to read it back from, or null. */
+  function drawForSharpness(video: VideoLike, source: Size): { ctx: Canvas2dLike; size: Size } | null {
     const size = fitToMaxEdge(source, SHARPNESS_MAX_EDGE);
     analysisCanvas ??= factory();
     analysisCanvas.width = size.width;
@@ -352,7 +362,7 @@ export function createCanvasRenderer(options: RendererOptions): FrameRenderer {
     if (!ctx) return null;
     ctx.imageSmoothingEnabled = true;
     ctx.drawImage(video as never, 0, 0, size.width, size.height);
-    return sharpnessScore(ctx.getImageData(0, 0, size.width, size.height));
+    return { ctx, size };
   }
 
   /** Scale the frame already on the output canvas down to a thumbnail. */
@@ -375,34 +385,43 @@ export function createCanvasRenderer(options: RendererOptions): FrameRenderer {
     });
   }
 
-  return {
-    async render(video: VideoLike): Promise<RenderResult> {
-      const sourceSize = { width: video.videoWidth, height: video.videoHeight };
-      const size = fitToMaxEdge(sourceSize, options.maxEdge);
-      if (size.width <= 0 || size.height <= 0) {
-        throw new Error('Video has no readable dimensions yet');
-      }
+  function capture(video: VideoLike): () => Promise<RenderResult> {
+    const sourceSize = { width: video.videoWidth, height: video.videoHeight };
+    const size = fitToMaxEdge(sourceSize, options.maxEdge);
+    if (size.width <= 0 || size.height <= 0) {
+      throw new Error('Video has no readable dimensions yet');
+    }
 
-      canvas.width = size.width;
-      canvas.height = size.height;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) throw new Error('Canvas 2D context unavailable');
+    canvas.width = size.width;
+    canvas.height = size.height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D context unavailable');
 
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
-      ctx.clearRect(0, 0, size.width, size.height);
-      ctx.drawImage(video as never, 0, 0, size.width, size.height);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.clearRect(0, 0, size.width, size.height);
+    ctx.drawImage(video as never, 0, 0, size.width, size.height);
 
-      const blob = await new Promise<Blob | null>((resolve) => {
+    // A score is a nice-to-have; failing to read pixels back must never cost
+    // the frame itself.
+    let scoring: { ctx: Canvas2dLike; size: Size } | null = null;
+    try {
+      scoring = drawForSharpness(video, sourceSize);
+    } catch {
+      // Unreadable video — keep the frame, drop the score.
+    }
+
+    // From here on only the canvases are read, so the video is free to move.
+    return async () => {
+      // Started first: browsers that encode off the main thread do it while
+      // the score is worked out below.
+      const encoded = new Promise<Blob | null>((resolve) => {
         canvas.toBlob(resolve, options.format.mime, quality);
       });
-      if (!blob) throw new Error('Could not encode frame');
 
-      // A score is a nice-to-have; failing to read pixels back must never cost
-      // the frame itself.
       let sharpness: number | null = null;
       try {
-        sharpness = measureSharpness(video, sourceSize);
+        if (scoring) sharpness = sharpnessScore(scoring.ctx.getImageData(0, 0, scoring.size.width, scoring.size.height));
       } catch {
         // Tainted or unreadable canvas — keep the frame, drop the score.
       }
@@ -413,8 +432,16 @@ export function createCanvasRenderer(options: RendererOptions): FrameRenderer {
       } catch {
         // The tile falls back to the full image.
       }
+
+      const blob = await encoded;
+      if (!blob) throw new Error('Could not encode frame');
       return { blob, size, sharpness, thumb };
-    },
+    };
+  }
+
+  return {
+    capture,
+    render: async (video) => capture(video)(),
   };
 }
 
@@ -459,6 +486,13 @@ export interface ExtractOptions {
    * fails then is tried once more, after `gate`, instead of being skipped.
    */
   readonly isSuspended?: () => boolean;
+  /**
+   * True when `gate` would hold the run. With it, the gate is only awaited
+   * when there is something to wait for, and the next frame's seek is only
+   * started early while nothing is holding. Without it the gate is awaited
+   * before every frame.
+   */
+  readonly isHeld?: () => boolean;
 }
 
 export interface ExtractResult {
@@ -477,31 +511,61 @@ const defaultYield = (): Promise<void> =>
  *
  * A frame that fails is recorded and skipped rather than aborting the run —
  * one bad seek near the end of a clip shouldn't throw away 200 good frames.
+ *
+ * With a renderer that can `capture`, the seek to each frame starts as soon
+ * as the frame before it has been copied, so the decoder finds the next frame
+ * while the last one is scored and encoded, instead of the two taking turns.
  */
 export async function extractFrames(options: ExtractOptions): Promise<ExtractResult> {
   const frames: CapturedFrame[] = [];
   const failures: ExtractionError[] = [];
   const total = options.times.length;
   const yieldToUi = options.yieldToUi ?? defaultYield;
+  const seekOptions: SeekOptions = {
+    timeoutMs: options.seekTimeoutMs ?? DEFAULT_SEEK_TIMEOUT_MS,
+    timers: options.timers,
+    signal: options.signal,
+  };
+  /** Start a seek; the promise settles with the error it failed with, or null. Never rejects. */
+  const startSeek = (time: number): Promise<unknown> =>
+    seekTo(options.video, time, seekOptions).then(
+      () => null,
+      (error: unknown) => error ?? new Error('Seek failed'),
+    );
+  const held = (): boolean => options.isHeld?.() ?? false;
   let cancelled = false;
   let retried = -1;
+  /** A seek already under way for the frame at `index`. */
+  let ahead: { readonly index: number; readonly done: Promise<unknown> } | null = null;
 
   for (let index = 0; index < total; index += 1) {
     const time = options.times[index]!;
-    await options.gate?.();
+    if (options.isHeld ? options.isHeld() : true) await options.gate?.();
     if (options.signal?.aborted) {
       cancelled = true;
       break;
     }
 
+    const early = ahead?.index === index ? ahead.done : null;
+    ahead = null;
     try {
-      await seekTo(options.video, time, {
-        timeoutMs: options.seekTimeoutMs ?? DEFAULT_SEEK_TIMEOUT_MS,
-        timers: options.timers,
-        signal: options.signal,
-      });
-      const { blob, size, sharpness, thumb } = await options.renderer.render(options.video);
-      const frame: CapturedFrame = { time, blob, size, sharpness, thumb };
+      let failed = await (early ?? startSeek(time));
+      // A seek started early can have stalled while the page was in the
+      // background; this one is made now, in the foreground.
+      if (early && failed && !(failed instanceof CancelledError)) failed = await startSeek(time);
+      if (failed) throw failed;
+
+      let rendered: RenderResult;
+      if (options.renderer.capture) {
+        const finish = options.renderer.capture(options.video);
+        if (index + 1 < total && !options.signal?.aborted && !held()) {
+          ahead = { index: index + 1, done: startSeek(options.times[index + 1]!) };
+        }
+        rendered = await finish();
+      } else {
+        rendered = await options.renderer.render(options.video);
+      }
+      const frame: CapturedFrame = { time, ...rendered };
       frames.push(frame);
       options.onFrame?.(frame);
     } catch (error) {
@@ -510,6 +574,10 @@ export async function extractFrames(options: ExtractOptions): Promise<ExtractRes
         break;
       }
       if (retried !== index && options.isSuspended?.()) {
+        // Any seek started ahead was for the next frame; it settles before
+        // this one is tried again, so its arrival can't be taken for this one's.
+        if (ahead) await ahead.done;
+        ahead = null;
         retried = index;
         index -= 1;
         continue;
@@ -530,5 +598,8 @@ export async function extractFrames(options: ExtractOptions): Promise<ExtractRes
     await yieldToUi();
   }
 
+  // A run that stopped early can leave a seek running for a frame it won't
+  // reach. It ends quickly once the run is cancelled; let it.
+  if (ahead) await ahead.done;
   return { frames, failures, cancelled };
 }

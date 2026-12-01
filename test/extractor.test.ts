@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+  type FrameRenderer,
   CancelledError,
   ExtractionError,
   createCanvasRenderer,
@@ -536,6 +537,118 @@ describe('extractFrames', () => {
       onFrame: (frame) => order.push(`frame ${frame.time}`),
     });
     expect(order).toEqual(['gate', 'frame 1', 'gate', 'frame 2']);
+  });
+
+  describe('with a renderer that can capture', () => {
+    /** A renderer whose finishing work the test releases by hand. */
+    function heldRenderer() {
+      const pending: Array<() => void> = [];
+      const captured: number[] = [];
+      const renderer: FrameRenderer = {
+        render: () => Promise.reject(new Error('render is not used when capture exists')),
+        capture: (video) => {
+          captured.push(video.currentTime);
+          return () =>
+            new Promise((resolve) => {
+              pending.push(() => resolve({ blob: new Blob(['x']), size: { width: 1, height: 1 }, sharpness: null, thumb: null }));
+            });
+        },
+      };
+      return { renderer, pending, captured };
+    }
+
+    it('seeks to the next frame while the one before is still being finished', async () => {
+      const video = new FakeVideo();
+      const { renderer, pending, captured } = heldRenderer();
+      const run = extractFrames({ video, times: [1, 2, 3], renderer, timers: inertTimers, yieldToUi: noYield });
+      await flush();
+      await flush();
+      // Frame 1 is captured and still finishing, and the seek to 2 has started.
+      expect(captured).toEqual([1]);
+      expect(video.seeks).toEqual([1, 2]);
+      pending.shift()!();
+      await flush();
+      await flush();
+      expect(captured).toEqual([1, 2]);
+      expect(video.seeks).toEqual([1, 2, 3]);
+      pending.shift()!();
+      await flush();
+      await flush();
+      pending.shift()!();
+      const result = await run;
+      expect(result.frames.map((frame) => frame.time)).toEqual([1, 2, 3]);
+      // No seek beyond the last frame.
+      expect(video.seeks).toEqual([1, 2, 3]);
+    });
+
+    it('makes a fresh seek when the one started early failed', async () => {
+      const video = new FakeVideo();
+      let failNext = false;
+      const realSet = Object.getOwnPropertyDescriptor(FakeVideo.prototype, 'currentTime')!.set!;
+      Object.defineProperty(video, 'currentTime', {
+        get: () => video.seeks.at(-1) ?? 0,
+        set: (value: number) => {
+          if (failNext && value === 2) {
+            failNext = false;
+            video.seeks.push(value);
+            setTimeout(() => video.dispatchEvent(new Event('error')), 0);
+            return;
+          }
+          realSet.call(video, value);
+        },
+      });
+      failNext = true;
+      const result = await extractFrames({ video, times: [1, 2], renderer: makeRenderer(), timers: inertTimers, yieldToUi: noYield });
+      expect(result.failures).toHaveLength(0);
+      // The early seek's error never became a failure: a fresh seek to 2 was made.
+      expect(result.frames.map((frame) => frame.time)).toEqual([1, 2]);
+    });
+
+    it('stops cleanly when cancelled with a seek running ahead', async () => {
+      const video = new FakeVideo();
+      const { renderer, pending } = heldRenderer();
+      const controller = new AbortController();
+      const run = extractFrames({ video, times: [1, 2, 3], renderer, signal: controller.signal, timers: inertTimers, yieldToUi: noYield });
+      await flush();
+      await flush();
+      video.stall = true; // the seek to 2 never lands on its own
+      controller.abort();
+      pending.shift()!();
+      const result = await run;
+      expect(result.cancelled).toBe(true);
+      expect(result.frames.map((frame) => frame.time)).toEqual([1]);
+    });
+
+    it('awaits the gate only when it holds, and starts no seek early while it does', async () => {
+      const video = new FakeVideo();
+      const order: string[] = [];
+      let holding = false;
+      const inner = makeRenderer();
+      const renderer: FrameRenderer = {
+        render: inner.render,
+        capture: (v) => {
+          // The page goes to the background just as frame 1 is captured.
+          if (v.currentTime === 1) holding = true;
+          return inner.capture!(v);
+        },
+      };
+      const result = await extractFrames({
+        video,
+        times: [1, 2, 3],
+        renderer,
+        timers: inertTimers,
+        yieldToUi: noYield,
+        isHeld: () => holding,
+        gate: async () => {
+          order.push(`gate before ${video.seeks.length} seeks`);
+          holding = false;
+        },
+        onFrame: (frame) => order.push(`frame ${frame.time}`),
+      });
+      expect(result.frames).toHaveLength(3);
+      // No seek to 2 was started while held, and the gate ran first; otherwise it was never awaited.
+      expect(order).toEqual(['frame 1', 'gate before 1 seeks', 'frame 2', 'frame 3']);
+    });
   });
 
   it('tries a frame again, once, when it failed because the page was suspended', async () => {
