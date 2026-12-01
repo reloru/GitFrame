@@ -51,6 +51,7 @@ import {
   createCanvasRenderer,
   extractFrames,
   seekTo,
+  supportsWideColour,
 } from './extractor.js';
 
 /** What the frame-rate field's hint says, by where the value came from. */
@@ -214,6 +215,8 @@ export function createApp(deps: UiDeps): AppHandle {
     quality: must<HTMLInputElement>(doc, 'quality'),
     qualityValue: must<HTMLElement>(doc, 'quality-value'),
     sizeGroup: must<HTMLElement>(doc, 'size-group'),
+    colourField: must<HTMLElement>(doc, 'colour-field'),
+    colourGroup: must<HTMLElement>(doc, 'colour-group'),
     fpsInput: must<HTMLInputElement>(doc, 'fps-input'),
     fpsMinus: must<HTMLButtonElement>(doc, 'fps-minus'),
     fpsPlus: must<HTMLButtonElement>(doc, 'fps-plus'),
@@ -407,10 +410,30 @@ export function createApp(deps: UiDeps): AppHandle {
     },
   );
 
+  /**
+   * Wide (Display P3) colour is offered only where the browser can draw it;
+   * elsewhere the field stays hidden and frames are standard colour.
+   */
+  const wideColour = supportsWideColour(deps.createCanvas);
+  el.colourField.hidden = !wideColour;
+  const syncColourButtons = buildSegmented(
+    el.colourGroup,
+    [
+      { value: 'srgb', label: 'Standard' },
+      { value: 'p3', label: 'Wide (P3)' },
+    ],
+    (value) => value === settings.colour,
+    (value) => {
+      settings.colour = value === 'p3' ? 'p3' : 'srgb';
+      renderSettings();
+    },
+  );
+
   function renderSettings(): void {
     const format = formatById(settings.formatId);
     syncFormatButtons();
     syncSizeButtons();
+    syncColourButtons();
     el.qualityField.hidden = !format.lossy;
     el.quality.value = String(Math.round(settings.quality * 100));
     el.qualityValue.textContent = `${Math.round(settings.quality * 100)}%`;
@@ -1240,6 +1263,7 @@ export function createApp(deps: UiDeps): AppHandle {
       maxEdge,
       thumbEdge,
       ...(deps.createCanvas ? { createCanvas: deps.createCanvas } : {}),
+      ...(settings.colour === 'p3' && wideColour ? { colourSpace: 'display-p3' as const } : {}),
     });
   }
 

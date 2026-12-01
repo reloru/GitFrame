@@ -91,6 +91,7 @@ export class FakeContext implements Canvas2dLike {
   readonly clears: Array<{ w: number; h: number }> = [];
   /** Override to control what getImageData() returns for detection tests. */
   imageData?: (sx: number, sy: number, sw: number, sh: number) => RGBAImage;
+  getContextAttributes?: () => { readonly colorSpace?: string };
 
   drawImage(source: never, dx: number, dy: number, dw: number, dh: number): void;
   drawImage(
@@ -131,6 +132,8 @@ export interface FakeCanvasOptions {
   blobSize?: number;
   /** What getImageData() returns; defaults to a uniform frame. */
   imageData?: (sx: number, sy: number, sw: number, sh: number) => RGBAImage;
+  /** Act like a browser that can draw into a Display P3 canvas. */
+  wideColour?: boolean;
 }
 
 export class FakeCanvas implements CanvasLike {
@@ -143,13 +146,19 @@ export class FakeCanvas implements CanvasLike {
   readonly blobCalls: Array<{ type: string | undefined; quality: number | undefined }> = [];
   /** Sizes the canvas was resized to, in order. */
   readonly sizes: Array<{ width: number; height: number }> = [];
+  /** The colour space each getContext() asked for (undefined: none given). */
+  readonly colourSpaces: Array<string | undefined> = [];
 
   constructor(private readonly options: FakeCanvasOptions = {}) {
     if (options.imageData) this.context.imageData = options.imageData;
+    if (options.wideColour) {
+      this.context.getContextAttributes = () => ({ colorSpace: this.colourSpaces.at(-1) ?? 'srgb' });
+    }
   }
 
-  getContext(_contextId: '2d'): Canvas2dLike | null {
+  getContext(_contextId: '2d', options?: { readonly colorSpace?: string }): Canvas2dLike | null {
     this.sizes.push({ width: this.width, height: this.height });
+    this.colourSpaces.push(options?.colorSpace);
     return this.options.noContext ? null : this.context;
   }
 

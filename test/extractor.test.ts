@@ -8,6 +8,7 @@ import {
   ensureMetadata,
   extractFrames,
   seekTo,
+  supportsWideColour,
   waitForEvent,
   PRESENT_TIMEOUT_MS,
   waitForPresentedFrame,
@@ -486,6 +487,43 @@ describe('createCanvasRenderer', () => {
     await expect(makeRenderer(canvas).render(new FakeVideo())).rejects.toThrow(/Could not encode/);
   });
 
+});
+
+describe('wide colour', () => {
+  it('is supported only where the canvas comes back in Display P3', () => {
+    expect(supportsWideColour(() => new FakeCanvas({ wideColour: true }))).toBe(true);
+    // A browser that ignores the option hands back sRGB.
+    const ignores = new FakeCanvas();
+    ignores.context.getContextAttributes = () => ({ colorSpace: 'srgb' });
+    expect(supportsWideColour(() => ignores)).toBe(false);
+    expect(supportsWideColour(() => new FakeCanvas({ noContext: true }))).toBe(false);
+    expect(
+      supportsWideColour(() => {
+        throw new Error('no canvas');
+      }),
+    ).toBe(false);
+  });
+
+  it('falls back to asking the pixels when the context cannot describe itself', () => {
+    const canvas = new FakeCanvas({ imageData: (_x, _y, w, h) => ({ data: new Uint8ClampedArray(w * h * 4), width: w, height: h, colorSpace: 'display-p3' }) as never });
+    expect(supportsWideColour(() => canvas)).toBe(true);
+    expect(supportsWideColour(() => new FakeCanvas())).toBe(false);
+  });
+
+  it('draws the saved frame and its thumbnail in Display P3 when asked, and nothing special otherwise', async () => {
+    const output = new FakeCanvas();
+    const others = new FakeCanvas();
+    let made = 0;
+    const factory = () => (made++ === 0 ? output : others);
+    await createCanvasRenderer({ format: formatById('jpeg'), quality: 0.9, maxEdge: 0, thumbEdge: 256, colourSpace: 'display-p3', createCanvas: factory }).render(new FakeVideo());
+    expect(output.colourSpaces).toEqual(['display-p3']);
+    // The scoring canvas stays standard; the thumbnail matches the frame.
+    expect(others.colourSpaces).toEqual([undefined, 'display-p3']);
+
+    const plain = new FakeCanvas();
+    await createCanvasRenderer({ format: formatById('jpeg'), quality: 0.9, maxEdge: 0, createCanvas: () => plain }).render(new FakeVideo());
+    expect(plain.colourSpaces.every((space) => space === undefined)).toBe(true);
+  });
 });
 
 describe('extractFrames', () => {

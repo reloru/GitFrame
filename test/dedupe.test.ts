@@ -51,6 +51,9 @@ describe('outputSignature', () => {
     expect(outputSignature(createSettings({ formatId: 'png' }))).not.toBe(signature);
     expect(outputSignature(createSettings({ maxEdge: 720 }))).not.toBe(signature);
     expect(outputSignature(createSettings({ quality: 0.5 }))).not.toBe(signature);
+    expect(outputSignature(createSettings({ colour: 'p3' }))).not.toBe(signature);
+    // Standard colour adds nothing, so older signatures still match.
+    expect(signature.endsWith(':p3')).toBe(false);
   });
 
   it('ignores quality for a lossless format, which does not use it', () => {

@@ -872,6 +872,83 @@ describe('undo, saved marks and going to a frame', () => {
   });
 });
 
+describe('colour', () => {
+  it('hides the colour choice where the browser cannot draw wide colour', async () => {
+    const h = setup({ duration: 10 });
+    await h.loadVideo();
+    expect(h.el('colour-field').hidden).toBe(true);
+  });
+
+  it('offers wide colour where supported, and counts it as different output from standard', async () => {
+    mountMarkup(document);
+    const canvas = new FakeCanvas({ wideColour: true });
+    const video = document.getElementById('video') as HTMLVideoElement;
+    const media = patchVideo(video);
+    const app = createApp({
+      document,
+      createObjectURL: () => 'blob:x',
+      revokeObjectURL: () => {},
+      triggerDownload: () => {},
+      createCanvas: () => canvas,
+      yieldToUi: () => Promise.resolve(),
+      now: () => 0,
+    });
+    const field = document.getElementById('colour-field')!;
+    expect(field.hidden).toBe(false);
+    const [standard, wide] = [...document.getElementById('colour-group')!.querySelectorAll('button')];
+    expect(standard!.getAttribute('aria-checked')).toBe('true');
+    const input = document.getElementById('file-input') as HTMLInputElement;
+    setFiles(input, [new File(['data'], 'clip.mp4', { type: 'video/mp4' })]);
+    input.dispatchEvent(new Event('change'));
+    media.setDuration(10);
+    media.emitMetadata();
+    await tick();
+
+    document.getElementById('grab-btn')!.click();
+    await app.whenIdle();
+    expect(canvas.colourSpaces.at(-2)).toBeUndefined();
+
+    wide!.click();
+    expect(wide!.getAttribute('aria-checked')).toBe('true');
+    expect(app.settings.colour).toBe('p3');
+    canvas.colourSpaces.length = 0;
+    document.getElementById('grab-btn')!.click();
+    await app.whenIdle();
+    // Same frame, different file: it warns as a settings duplicate rather than grabbing.
+    expect(document.getElementById('toast')!.textContent).toBe('Already grabbed — click again to grab');
+    expect(canvas.colourSpaces).toEqual([]);
+    app.destroy();
+  });
+
+  it('captures in Display P3 once wide colour is chosen', async () => {
+    mountMarkup(document);
+    const canvas = new FakeCanvas({ wideColour: true });
+    const media = patchVideo(document.getElementById('video') as HTMLVideoElement);
+    const app = createApp({
+      document,
+      createObjectURL: () => 'blob:x',
+      revokeObjectURL: () => {},
+      triggerDownload: () => {},
+      createCanvas: () => canvas,
+      yieldToUi: () => Promise.resolve(),
+      now: () => 0,
+    });
+    const input = document.getElementById('file-input') as HTMLInputElement;
+    setFiles(input, [new File(['data'], 'clip.mp4', { type: 'video/mp4' })]);
+    input.dispatchEvent(new Event('change'));
+    media.setDuration(10);
+    media.emitMetadata();
+    await tick();
+    [...document.getElementById('colour-group')!.querySelectorAll('button')][1]!.click();
+    canvas.colourSpaces.length = 0;
+    document.getElementById('grab-btn')!.click();
+    await app.whenIdle();
+    expect(canvas.colourSpaces).toContain('display-p3');
+    expect(app.store.count).toBe(1);
+    app.destroy();
+  });
+});
+
 describe('picking several videos', () => {
   async function grabFrom(h: Harness): Promise<void> {
     h.click('grab-btn');
