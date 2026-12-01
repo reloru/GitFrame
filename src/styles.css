@@ -232,6 +232,14 @@ main {
   font-variant-numeric: tabular-nums;
 }
 
+/* Held to repeat: no text selection, callout or double-tap zoom on a long press. */
+.transport .btn {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
+}
+
 .btn--play {
   flex: 1.4 1 0;
   background: var(--primary);
@@ -357,6 +365,46 @@ main {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+
+/* The frame counter is a button: tap it to type a frame number. Padding and
+   matching negative margins give it a 48px-tall target without making the
+   row taller. */
+.scrub__frame {
+  font: inherit;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  padding: 13px 4px;
+  margin: -13px -4px;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.frame-jump:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.frame-jump__total {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.frame-jump__input {
+  width: 5.5em;
+  min-height: 48px;
+  margin: -13px 0;
+  padding: 0 8px;
+  font: inherit;
+  font-size: 16px;
+  text-align: center;
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--primary);
+  border-radius: 10px;
 }
 
 /* Takes its space even when off, so the counter beside it never shifts. */
@@ -723,6 +771,11 @@ main {
   gap: 12px;
 }
 
+.gallery-head__actions {
+  display: flex;
+  gap: 8px;
+}
+
 .gallery-head__title {
   margin: 0;
   font-size: 18px;
@@ -833,12 +886,26 @@ main {
   position: absolute;
   left: 6px;
   bottom: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   background: rgba(0, 0, 0, 0.7);
   color: #fff;
   font-size: 12px;
   padding: 3px 7px;
   border-radius: 6px;
   font-variant-numeric: tabular-nums;
+}
+
+/* Beside the time on a frame that has been saved or shared. */
+.tile__saved {
+  width: 12px;
+  height: 12px;
+  color: var(--accent);
+}
+
+.tile__saved[hidden] {
+  display: none;
 }
 
 .tile__sharp {
@@ -1052,6 +1119,38 @@ body.is-locked {
   max-width: calc(100vw - 32px);
   text-align: center;
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
+}
+
+/* After a delete, above everything including the viewer, with an Undo button. */
+.undo-bar {
+  position: fixed;
+  left: 16px;
+  right: 16px;
+  bottom: calc(16px + var(--safe-b));
+  z-index: 31;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 6px 6px 16px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
+  font-size: 15px;
+}
+
+.undo-bar[hidden] {
+  display: none;
+}
+
+@media (min-width: 720px) {
+  .undo-bar {
+    left: 50%;
+    right: auto;
+    width: 440px;
+    transform: translateX(-50%);
+  }
 }
 
 /* Over the viewer, a message sits on the picture rather than on the buttons. */

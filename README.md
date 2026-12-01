@@ -44,7 +44,9 @@ The mobile requirements drove most of the design:
 ## Features
 
 - Frame-accurate stepping: ±1 frame, and ±6 or ±3 frames on the outer buttons
-  (6 by default; the choice holds when you switch videos). For MP4 and MOV
+  (6 by default; the choice holds when you switch videos). Hold any of them to
+  keep stepping, or swipe sideways on the video to step one frame. Tap the
+  frame counter to type a frame number and go straight there. For MP4 and MOV
   files the steps follow the time the file records for every frame, so a
   variable-rate phone clip, a screen recording that holds still, or a video
   track that starts after its audio steps one real frame at a time. Other
@@ -69,6 +71,10 @@ The mobile requirements drove most of the design:
 - A full-screen viewer: tap the arrows in a tile's corner to see the frame at
   full size, page or swipe through the gallery, pinch to zoom, select, save or
   delete it, or send the video back to the moment it came from
+- Deleting frames (one, a selection, or Clear all) can be undone for a few
+  seconds
+- Frames you have saved or shared get a small green mark, and "Select unsaved"
+  picks the rest, since nothing survives the tab being closed or reloaded
 - Tap to select frames; save one as an image or many through the share sheet
   (a ZIP where there is no share sheet)
 - Runs offline once loaded — there is nothing to talk to

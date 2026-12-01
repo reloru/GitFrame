@@ -60,6 +60,37 @@ describe('FrameStore', () => {
     expect(store.all.map((frame) => frame.videoKey)).toEqual(['dog', 'beach']);
   });
 
+  it('takes frames out without releasing their URLs, and puts them back', () => {
+    const frames = [makeFrame(store, 1), makeFrame(store, 2), makeFrame(store, 3)];
+    store.addMany(frames);
+    store.toggleSelection(frames[1]!.id);
+    const taken = store.take([frames[1]!.id, 'missing']);
+    expect(taken).toEqual([frames[1]]);
+    expect(store.count).toBe(2);
+    expect(store.selectedCount).toBe(0);
+    expect(revoke).not.toHaveBeenCalled();
+    expect(store.take(['missing'])).toEqual([]);
+    store.addMany(taken);
+    expect(store.all.map((frame) => frame.time)).toEqual([1, 2, 3]);
+  });
+
+  it('marks frames saved, counts and selects the rest, and forgets on clear', () => {
+    const frames = [makeFrame(store, 1), makeFrame(store, 2), makeFrame(store, 3)];
+    store.addMany(frames);
+    const listener = vi.fn();
+    store.subscribe(listener);
+    store.markSaved([frames[0]!.id, 'missing']);
+    expect(listener).toHaveBeenCalledTimes(1);
+    store.markSaved([frames[0]!.id]); // already saved: no change
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(store.isSaved(frames[0]!.id)).toBe(true);
+    expect(store.unsavedCount).toBe(2);
+    store.selectUnsaved();
+    expect(frames.map((frame) => store.isSelected(frame.id))).toEqual([false, true, true]);
+    store.clear();
+    expect(store.isSaved(frames[0]!.id)).toBe(false);
+  });
+
   it('notifies subscribers and can unsubscribe', () => {
     const listener = vi.fn();
     const unsubscribe = store.subscribe(listener);

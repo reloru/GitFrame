@@ -74,8 +74,18 @@ type SkipFrames = 3 | 6;
 const THUMB_MAX_EDGE = 512;
 /** How long "Clear all" stays armed for its confirming second tap. */
 const CLEAR_CONFIRM_MS = 4000;
-/** A horizontal drag at least this long, in CSS px, turns the viewer's page. */
+/** A horizontal drag at least this long, in CSS px, turns the viewer's page or steps the video a frame. */
 const SWIPE_MIN_PX = 48;
+/** How long a deleted frame can be brought back. */
+const UNDO_MS = 6000;
+/** How long a step button is held before it starts repeating. */
+const HOLD_DELAY_MS = 400;
+/**
+ * How often a held step button steps. A step is skipped while the previous
+ * one is still decoding, so a phone that can't keep up isn't sent a queue of
+ * seeks; the picture moves as fast as the decoder allows, up to this rate.
+ */
+const HOLD_REPEAT_MS = 90;
 /** How long a toast stays up. */
 const TOAST_MS = 2600;
 /**
@@ -162,7 +172,10 @@ export function createApp(deps: UiDeps): AppHandle {
     statusLine: must<HTMLElement>(doc, 'status-line'),
     scrub: must<HTMLInputElement>(doc, 'scrub'),
     timeCurrent: must<HTMLElement>(doc, 'time-current'),
-    frameCount: must<HTMLElement>(doc, 'frame-count'),
+    frameCount: must<HTMLButtonElement>(doc, 'frame-count'),
+    frameJump: must<HTMLFormElement>(doc, 'frame-jump'),
+    frameJumpInput: must<HTMLInputElement>(doc, 'frame-jump-input'),
+    frameJumpTotal: must<HTMLElement>(doc, 'frame-jump-total'),
     inGallery: must<HTMLElement>(doc, 'in-gallery'),
     timeTotal: must<HTMLElement>(doc, 'time-total'),
     backSkip: must<HTMLButtonElement>(doc, 'back-skip'),
@@ -214,6 +227,10 @@ export function createApp(deps: UiDeps): AppHandle {
     galleryCount: must<HTMLElement>(doc, 'gallery-count'),
     galleryHint: must<HTMLElement>(doc, 'gallery-hint'),
     selectAll: must<HTMLButtonElement>(doc, 'select-all'),
+    selectUnsaved: must<HTMLButtonElement>(doc, 'select-unsaved'),
+    undoBar: must<HTMLElement>(doc, 'undo-bar'),
+    undoText: must<HTMLElement>(doc, 'undo-text'),
+    undoBtn: must<HTMLButtonElement>(doc, 'undo-btn'),
     sortTime: must<HTMLButtonElement>(doc, 'sort-time'),
     sortSharp: must<HTMLButtonElement>(doc, 'sort-sharp'),
     deleteSelected: must<HTMLButtonElement>(doc, 'delete-selected'),
@@ -478,8 +495,9 @@ export function createApp(deps: UiDeps): AppHandle {
     const at = positionAt(timeline(), time);
     el.timeCurrent.textContent = formatTimecode(at.frameTime);
     const loaded = clipDuration() > 0;
-    el.frameCount.hidden = !loaded;
+    el.frameCount.hidden = !loaded || jumping;
     el.frameCount.textContent = `frame ${at.frameIndex + 1} / ${at.frameCount}`;
+    el.frameCount.setAttribute('aria-label', `Frame ${at.frameIndex + 1} of ${at.frameCount}. Go to another frame`);
     const inGallery =
       loaded && videoKey !== '' && store.findDuplicate({ videoKey, frameTime: at.frameTime, signature: '' }) !== null;
     el.inGallery.classList.toggle('is-on', inGallery);
@@ -1043,8 +1061,8 @@ export function createApp(deps: UiDeps): AppHandle {
     const line = timeline();
     stepTo(line, stepFrames(line, video.currentTime, direction * skipFrames));
   }
-  on(el.backSkip, 'click', () => whenAwake(() => skip(-1)));
-  on(el.fwdSkip, 'click', () => whenAwake(() => skip(1)));
+  holdToRepeat(el.backSkip, () => skip(-1));
+  holdToRepeat(el.fwdSkip, () => skip(1));
   for (const [button, frames] of [
     [el.skip3, 3],
     [el.skip6, 6],
@@ -1059,8 +1077,111 @@ export function createApp(deps: UiDeps): AppHandle {
     const line = timeline();
     stepTo(line, stepFrames(line, video.currentTime, direction));
   }
-  on(el.backFrame, 'click', () => whenAwake(() => stepFrame(-1)));
-  on(el.fwdFrame, 'click', () => whenAwake(() => stepFrame(1)));
+  holdToRepeat(el.backFrame, () => stepFrame(-1));
+  holdToRepeat(el.fwdFrame, () => stepFrame(1));
+
+  /**
+   * A tap steps once; holding keeps stepping until the finger lifts. The
+   * first step happens on touch-down, so the button answers the instant it is
+   * touched, and the click that follows is then ignored. A click with no
+   * touch before it (a keyboard, or a tap that arrived while the picture was
+   * asleep) steps the ordinary way: Safari only lets a page play, which the
+   * wake-up needs, from the click, not from touch-down.
+   */
+  function holdToRepeat(button: HTMLButtonElement, step: () => void): void {
+    let timer: unknown;
+    let steppedOnPress = false;
+    const stop = (): void => {
+      timers.clearTimeout(timer);
+      timer = undefined;
+    };
+    const repeat = (): void => {
+      timer = timers.setTimeout(() => {
+        if (!video.seeking) step();
+        repeat();
+      }, HOLD_REPEAT_MS);
+    };
+    on(button, 'pointerdown', (event) => {
+      stop();
+      steppedOnPress = false;
+      if ((event as PointerEvent).button > 0) return;
+      if (asleep || waking || clipDuration() <= 0) return;
+      steppedOnPress = true;
+      step();
+      timer = timers.setTimeout(() => {
+        if (!video.seeking) step();
+        repeat();
+      }, HOLD_DELAY_MS);
+    });
+    for (const type of ['pointerup', 'pointercancel', 'pointerleave']) on(button, type, stop);
+    on(button, 'click', (event) => {
+      // A click straight after the press that already stepped is the same tap.
+      if (steppedOnPress && (event as MouseEvent).detail > 0) {
+        steppedOnPress = false;
+        return;
+      }
+      steppedOnPress = false;
+      whenAwake(step);
+    });
+    // A long press would otherwise open iOS's text and image callouts.
+    on(button, 'contextmenu', (event) => event.preventDefault());
+    cleanups.push(stop);
+  }
+
+  /* Typing a frame number: tap the counter, type, then Go (or tap away). */
+
+  /** True while the frame counter is swapped for the number field. */
+  let jumping = false;
+
+  on(el.frameCount, 'click', () => {
+    if (clipDuration() <= 0) return;
+    const line = timeline();
+    el.frameJumpInput.value = String(line.indexAt(video.currentTime) + 1);
+    el.frameJumpTotal.textContent = `/ ${line.count}`;
+    jumping = true;
+    el.frameJump.hidden = false;
+    renderClock(video.currentTime);
+    // Inside the tap, so iOS raises the number pad.
+    el.frameJumpInput.focus();
+    el.frameJumpInput.select();
+  });
+
+  /** Put the counter back, and go to the frame typed unless `cancel`. */
+  function finishFrameJump(cancel: boolean): void {
+    if (!jumping) return;
+    jumping = false;
+    el.frameJump.hidden = true;
+    const typed = Number.parseInt(el.frameJumpInput.value, 10);
+    renderClock(video.currentTime);
+    if (cancel || !Number.isFinite(typed)) return;
+    const line = timeline();
+    const index = clamp(typed, 1, line.count) - 1;
+    whenAwake(() => stepTo(line, line.centreOf(index)));
+  }
+
+  on(el.frameJump, 'submit', (event) => {
+    event.preventDefault();
+    finishFrameJump(false);
+  });
+  // Tapping away, or the keyboard's Done, goes there too: typing a number
+  // and putting the keyboard away is the whole of the request.
+  on(el.frameJumpInput, 'blur', () => finishFrameJump(false));
+  on(el.frameJumpInput, 'keydown', (event) => {
+    if ((event as KeyboardEvent).key === 'Escape') finishFrameJump(true);
+  });
+
+  /** Where a one-finger touch on the video began, for swiping a frame at a time. */
+  let videoSwipeFrom: { readonly x: number; readonly y: number } | null = null;
+  const stage = el.video.parentElement ?? el.video;
+  on(stage, 'touchstart', (event) => {
+    videoSwipeFrom = singleTouch(event as TouchEvent);
+  });
+  on(stage, 'touchend', (event) => {
+    const direction = swipeDirection(videoSwipeFrom, event as TouchEvent);
+    videoSwipeFrom = null;
+    // Swiping left brings the next frame in, like turning a page.
+    if (direction !== 0) whenAwake(() => stepFrame(direction === 'left' ? 1 : -1));
+  });
 
   on(el.playToggle, 'click', () => {
     try {
@@ -1491,6 +1612,8 @@ export function createApp(deps: UiDeps): AppHandle {
     readonly item: HTMLLIElement;
     readonly tile: HTMLButtonElement;
     readonly check: HTMLElement;
+    readonly saved: SVGElement;
+    readonly label: string;
   }
 
   /** Tiles by frame id, kept across renders — see renderGallery. */
@@ -1521,12 +1644,11 @@ export function createApp(deps: UiDeps): AppHandle {
     tile.type = 'button';
     tile.className = 'tile';
     tile.dataset.id = frame.id;
-    tile.setAttribute(
-      'aria-label',
+    const label =
       frame.sharpness === null
         ? `Frame at ${formatTimecode(frame.frameTime)}`
-        : `Frame at ${formatTimecode(frame.frameTime)}, sharpness ${frame.sharpness} of 100`,
-    );
+        : `Frame at ${formatTimecode(frame.frameTime)}, sharpness ${frame.sharpness} of 100`;
+    tile.setAttribute('aria-label', label);
 
     const img = doc.createElement('img');
     img.className = 'tile__img';
@@ -1538,6 +1660,8 @@ export function createApp(deps: UiDeps): AppHandle {
     const time = doc.createElement('span');
     time.className = 'tile__time';
     time.textContent = formatTimecode(frame.frameTime);
+    const saved = buildSavedIcon();
+    time.appendChild(saved);
 
     const check = doc.createElement('span');
     check.className = 'tile__check';
@@ -1560,7 +1684,25 @@ export function createApp(deps: UiDeps): AppHandle {
     view.appendChild(buildViewIcon());
 
     item.append(tile, view);
-    return { item, tile, check };
+    return { item, tile, check, saved, label };
+  }
+
+  /** A small arrow into a tray, beside the time of a frame that has been saved. */
+  function buildSavedIcon(): SVGElement {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = doc.createElementNS(ns, 'svg');
+    svg.setAttribute('class', 'tile__saved');
+    svg.setAttribute('viewBox', '0 0 16 16');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2.2');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    const path = doc.createElementNS(ns, 'path');
+    path.setAttribute('d', 'M8 1.5v8.5M4.5 6.5 8 10l3.5-3.5M2 13.5h12');
+    svg.appendChild(path);
+    return svg;
   }
 
   /**
@@ -1573,11 +1715,14 @@ export function createApp(deps: UiDeps): AppHandle {
     el.galleryCount.textContent = String(frames.length);
 
     const selected = store.selectedCount;
+    const unsaved = store.unsavedCount;
+    const notSaved = unsaved === frames.length ? '' : ` · ${unsaved} not saved yet`;
     el.galleryHint.textContent =
       selected > 0
-        ? `${selected} selected · ${formatBytes(store.totalBytes)} total`
-        : `Tap a frame to select it, or its corner arrows to view it · ${formatBytes(store.totalBytes)} total`;
+        ? `${selected} selected · ${formatBytes(store.totalBytes)} total${notSaved}`
+        : `Tap a frame to select it, or its corner arrows to view it · ${formatBytes(store.totalBytes)} total${notSaved}`;
     el.deleteSelected.disabled = selected === 0;
+    el.selectUnsaved.disabled = unsaved === 0;
     el.downloadLabel.textContent =
       selected > 0
         ? `Download ${selected} selected`
@@ -1597,6 +1742,9 @@ export function createApp(deps: UiDeps): AppHandle {
       parts.tile.classList.toggle('is-selected', isSelected);
       parts.tile.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
       parts.check.textContent = isSelected ? '✓' : '';
+      const isSaved = store.isSaved(frame.id);
+      parts.saved.toggleAttribute('hidden', !isSaved);
+      parts.tile.setAttribute('aria-label', isSaved ? `${parts.label}, saved` : parts.label);
       items.push(parts.item);
     }
     for (const id of [...tiles.keys()]) {
@@ -1641,9 +1789,48 @@ export function createApp(deps: UiDeps): AppHandle {
     }
   });
 
+  on(el.selectUnsaved, 'click', () => store.selectUnsaved());
+
   on(el.deleteSelected, 'click', () => {
-    const removed = store.removeSelected();
-    if (removed > 0) toast(`Deleted ${removed}`);
+    const ids = store.all.filter((frame) => store.isSelected(frame.id)).map((frame) => frame.id);
+    offerUndo(store.take(ids));
+  });
+
+  /* ---------------------------------------------------------------- */
+  /* Undo                                                              */
+  /* ---------------------------------------------------------------- */
+
+  /** Frames just deleted, held (with their thumbnails) until the chance to undo passes. */
+  let undoable: { readonly frames: readonly Frame[]; readonly timer: unknown } | null = null;
+
+  /** Offer the frames just taken out of the gallery back, for a few seconds. */
+  function offerUndo(frames: readonly Frame[]): void {
+    if (frames.length === 0) return;
+    finishUndo();
+    undoable = { frames, timer: timers.setTimeout(finishUndo, UNDO_MS) };
+    el.undoText.textContent =
+      frames.length === 1 ? `Deleted ${formatTimecode(frames[0]!.frameTime)}` : `Deleted ${frames.length} frames`;
+    el.undoBar.hidden = false;
+  }
+
+  /** The chance to undo has passed: release what the deleted frames held. */
+  function finishUndo(): void {
+    const pending = undoable;
+    undoable = null;
+    el.undoBar.hidden = true;
+    if (!pending) return;
+    timers.clearTimeout(pending.timer);
+    for (const frame of pending.frames) deps.revokeObjectURL(frame.url);
+  }
+
+  on(el.undoBtn, 'click', () => {
+    const pending = undoable;
+    if (!pending) return;
+    undoable = null;
+    el.undoBar.hidden = true;
+    timers.clearTimeout(pending.timer);
+    const restored = store.addMany(pending.frames);
+    toast(restored === 1 ? 'Put back 1 frame' : `Put back ${restored} frames`);
   });
 
   /**
@@ -1668,8 +1855,7 @@ export function createApp(deps: UiDeps): AppHandle {
       return;
     }
     disarmClear();
-    store.clear();
-    toast('Cleared');
+    offerUndo(store.take(store.all.map((frame) => frame.id)));
   });
 
   /* ---------------------------------------------------------------- */
@@ -1716,9 +1902,10 @@ export function createApp(deps: UiDeps): AppHandle {
 
     el.viewerTitle.textContent = `${formatTimecode(frame.frameTime)} · frame ${frame.frameIndex + 1} / ${frame.frameCount}`;
     const sharpness = frame.sharpness === null ? '' : ` · sharpness ${frame.sharpness}`;
+    const saved = store.isSaved(frame.id) ? ' · saved' : '';
     el.viewerMeta.textContent =
       `${index + 1} of ${frames.length} in the gallery · ${frame.width}×${frame.height} · ` +
-      `${frame.ext.toUpperCase()} · ${formatBytes(frame.blob.size)}${sharpness}`;
+      `${frame.ext.toUpperCase()} · ${formatBytes(frame.blob.size)}${sharpness}${saved}`;
     el.viewerPrev.disabled = index === 0;
     el.viewerNext.disabled = index === frames.length - 1;
     const isSelected = store.isSelected(frame.id);
@@ -1768,8 +1955,7 @@ export function createApp(deps: UiDeps): AppHandle {
     const neighbour = shown.frames[shown.index + 1] ?? shown.frames[shown.index - 1];
     if (neighbour) viewerId = neighbour.id;
     else closeViewer();
-    store.remove(shown.frame.id);
-    toast(`Deleted ${formatTimecode(shown.frame.frameTime)}`);
+    offerUndo(store.take([shown.frame.id]));
   });
 
   on(el.viewerGoto, 'click', () => {
@@ -1799,23 +1985,37 @@ export function createApp(deps: UiDeps): AppHandle {
   let swipeFrom: { readonly x: number; readonly y: number } | null = null;
 
   on(el.viewerStage, 'touchstart', (event) => {
-    const touches = (event as TouchEvent).touches;
-    const touch = touches.length === 1 ? touches[0] : undefined;
-    swipeFrom = touch ? { x: touch.clientX, y: touch.clientY } : null;
+    swipeFrom = singleTouch(event as TouchEvent);
   });
 
   on(el.viewerStage, 'touchend', (event) => {
-    const from = swipeFrom;
+    const direction = swipeDirection(swipeFrom, event as TouchEvent);
     swipeFrom = null;
-    const touch = (event as TouchEvent).changedTouches[0];
-    if (!from || !touch) return;
-    // Zoomed in, a drag is the user panning around the picture.
-    if ((doc.defaultView?.visualViewport?.scale ?? 1) > 1.01) return;
+    if (direction !== 0) stepViewer(direction === 'left' ? 1 : -1);
+  });
+
+  /** Where a touch started, when exactly one finger is down. */
+  function singleTouch(event: TouchEvent): { x: number; y: number } | null {
+    const touch = event.touches.length === 1 ? event.touches[0] : undefined;
+    return touch ? { x: touch.clientX, y: touch.clientY } : null;
+  }
+
+  /**
+   * Which way a finger swiped, if it was a swipe: long enough, and mostly
+   * sideways. Zoomed in, a drag is the user panning, never a swipe.
+   */
+  function swipeDirection(
+    from: { readonly x: number; readonly y: number } | null,
+    event: TouchEvent,
+  ): 'left' | 'right' | 0 {
+    const touch = event.changedTouches[0];
+    if (!from || !touch) return 0;
+    if ((doc.defaultView?.visualViewport?.scale ?? 1) > 1.01) return 0;
     const dx = touch.clientX - from.x;
     const dy = touch.clientY - from.y;
-    if (Math.abs(dx) < SWIPE_MIN_PX || Math.abs(dx) < Math.abs(dy) * 1.5) return;
-    stepViewer(dx < 0 ? 1 : -1);
-  });
+    if (Math.abs(dx) < SWIPE_MIN_PX || Math.abs(dx) < Math.abs(dy) * 1.5) return 0;
+    return dx < 0 ? 'left' : 'right';
+  }
 
   cleanups.push(store.subscribe(renderGallery));
   cleanups.push(store.subscribe(renderViewer));
@@ -1846,6 +2046,7 @@ export function createApp(deps: UiDeps): AppHandle {
         })),
       );
       if (outcome === 'shared') {
+        store.markSaved(frames.map((frame) => frame.id));
         toast(frames.length === 1 ? 'Shared 1 frame' : `Shared ${frames.length} frames`);
         return;
       }
@@ -1856,6 +2057,7 @@ export function createApp(deps: UiDeps): AppHandle {
     if (frames.length === 1) {
       const only = frames[0]!;
       deps.triggerDownload(only.blob, exportNameFor(only, 0, 1));
+      store.markSaved([only.id]);
       toast('Saved 1 frame');
       return;
     }
@@ -1892,6 +2094,7 @@ export function createApp(deps: UiDeps): AppHandle {
       // several videos get a neutral name rather than one of theirs.
       const sources = new Set(frames.map((frame) => frame.source));
       deps.triggerDownload(blob, zipFileName(sources.size === 1 ? [...sources][0]! : 'GitFrame'));
+      store.markSaved(frames.map((frame) => frame.id));
       toast(`Saved ${entries.length} frames · ${formatBytes(blob.size)}`);
     } catch (error) {
       toast(error instanceof Error ? error.message : 'Could not build the download');
@@ -1924,6 +2127,7 @@ export function createApp(deps: UiDeps): AppHandle {
       timers.clearTimeout(clearTimer);
       releaseViewerImage();
       releaseSource();
+      finishUndo();
       store.clear();
       for (const cleanup of cleanups) cleanup();
       cleanups.length = 0;

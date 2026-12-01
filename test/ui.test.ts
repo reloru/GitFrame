@@ -640,6 +640,238 @@ describe('messages', () => {
   });
 });
 
+describe('holding and swiping to step', () => {
+  const touch = (type: string, points: Array<{ x: number; y: number }>): Event => {
+    const event = new Event(type, { bubbles: true });
+    const list = points.map((p) => ({ clientX: p.x, clientY: p.y }));
+    Object.defineProperty(event, 'touches', { value: type === 'touchend' ? [] : list });
+    Object.defineProperty(event, 'changedTouches', { value: list });
+    return event;
+  };
+  const press = (h: Harness, id: string): void => {
+    h.el(id).dispatchEvent(new Event('pointerdown', { bubbles: true }));
+  };
+  const release = (h: Harness, id: string): void => {
+    h.el(id).dispatchEvent(new Event('pointerup', { bubbles: true }));
+    // The click a real tap ends with.
+    h.el(id).dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+  };
+
+  async function loaded(): Promise<{ h: Harness; timers: ManualTimers; video: HTMLVideoElement }> {
+    const timers = new ManualTimers();
+    const h = setup({ duration: 10, timers });
+    await h.loadVideo();
+    return { h, timers, video: h.el<HTMLVideoElement>('video') };
+  }
+
+  it('steps once for a tap: on touch-down, not again on the click', async () => {
+    const { h, video } = await loaded();
+    press(h, 'fwd-frame');
+    expect(video.currentTime).toBeCloseTo(1.5 / 30, 9);
+    release(h, 'fwd-frame');
+    expect(video.currentTime).toBeCloseTo(1.5 / 30, 9);
+  });
+
+  it('keeps stepping while held, and stops when let go', async () => {
+    const { h, timers, video } = await loaded();
+    press(h, 'fwd-frame');
+    timers.advance(399);
+    expect(video.currentTime).toBeCloseTo(1.5 / 30, 9);
+    timers.advance(1); // held long enough: repeating starts
+    expect(video.currentTime).toBeCloseTo(2.5 / 30, 9);
+    for (let i = 0; i < 3; i += 1) timers.advance(90);
+    expect(video.currentTime).toBeCloseTo(5.5 / 30, 9);
+    release(h, 'fwd-frame');
+    timers.advance(1000);
+    expect(video.currentTime).toBeCloseTo(5.5 / 30, 9);
+  });
+
+  it('holds the skip buttons too, and stops if the finger slides off', async () => {
+    const { h, timers, video } = await loaded();
+    press(h, 'fwd-skip');
+    timers.advance(400);
+    expect(video.currentTime).toBeCloseTo(12.5 / 30, 9);
+    h.el('fwd-skip').dispatchEvent(new Event('pointerleave', { bubbles: true }));
+    timers.advance(1000);
+    expect(video.currentTime).toBeCloseTo(12.5 / 30, 9);
+    press(h, 'back-frame');
+    expect(video.currentTime).toBeCloseTo(11.5 / 30, 9);
+  });
+
+  it('still steps for a click with no touch before it', async () => {
+    const { h, video } = await loaded();
+    press(h, 'fwd-frame');
+    h.el('fwd-frame').dispatchEvent(new Event('pointercancel', { bubbles: true }));
+    // A keyboard press is a click with no touch: it steps.
+    h.click('fwd-frame');
+    expect(video.currentTime).toBeCloseTo(2.5 / 30, 9);
+  });
+
+  it('ignores a press with a secondary button', async () => {
+    const { h, video } = await loaded();
+    const event = new Event('pointerdown', { bubbles: true });
+    Object.defineProperty(event, 'button', { value: 2 });
+    h.el('fwd-frame').dispatchEvent(event);
+    expect(video.currentTime).toBe(0);
+  });
+
+  it('steps a frame for a sideways swipe on the video: left for the next, right for the one before', async () => {
+    const { h, video } = await loaded();
+    const stage = h.el<HTMLVideoElement>('video').parentElement!;
+    stage.dispatchEvent(touch('touchstart', [{ x: 300, y: 100 }]));
+    stage.dispatchEvent(touch('touchend', [{ x: 200, y: 110 }]));
+    expect(video.currentTime).toBeCloseTo(1.5 / 30, 9);
+    stage.dispatchEvent(touch('touchstart', [{ x: 300, y: 100 }]));
+    stage.dispatchEvent(touch('touchend', [{ x: 200, y: 110 }]));
+    stage.dispatchEvent(touch('touchstart', [{ x: 100, y: 100 }]));
+    stage.dispatchEvent(touch('touchend', [{ x: 200, y: 100 }]));
+    expect(video.currentTime).toBeCloseTo(1.5 / 30, 9);
+    // Too short, or more up-and-down than sideways: not a swipe.
+    stage.dispatchEvent(touch('touchstart', [{ x: 100, y: 100 }]));
+    stage.dispatchEvent(touch('touchend', [{ x: 130, y: 100 }]));
+    stage.dispatchEvent(touch('touchstart', [{ x: 100, y: 100 }]));
+    stage.dispatchEvent(touch('touchend', [{ x: 160, y: 200 }]));
+    expect(video.currentTime).toBeCloseTo(1.5 / 30, 9);
+  });
+});
+
+describe('undo, saved marks and going to a frame', () => {
+  async function framesWith(count: number, options: Parameters<typeof setup>[0] = {}): Promise<Harness> {
+    const h = setup({ duration: 10, ...options });
+    await h.loadVideo();
+    for (let i = 0; i < count; i += 1) {
+      stepSecond(h);
+      h.click('grab-btn');
+      await h.app.whenIdle();
+    }
+    return h;
+  }
+
+  it('offers Clear all back for a few seconds, then lets the frames go', async () => {
+    const timers = new ManualTimers();
+    const h = await framesWith(3, { timers });
+    const urls = h.app.store.all.map((frame) => frame.url);
+    h.click('clear-all');
+    h.click('clear-all');
+    expect(h.app.store.count).toBe(0);
+    expect(h.el('undo-text').textContent).toBe('Deleted 3 frames');
+    timers.advance(5999);
+    expect(h.el('undo-bar').hidden).toBe(false);
+    for (const url of urls) expect(h.revoked).not.toContain(url);
+    timers.advance(1);
+    expect(h.el('undo-bar').hidden).toBe(true);
+    for (const url of urls) expect(h.revoked).toContain(url);
+    h.click('undo-btn'); // too late: nothing to put back
+    expect(h.app.store.count).toBe(0);
+  });
+
+  it('puts every cleared frame back in order, still marked saved', async () => {
+    const h = await framesWith(3);
+    h.click('download-zip');
+    await h.app.whenIdle();
+    const before = h.app.store.all.map((frame) => frame.id);
+    h.click('clear-all');
+    h.click('clear-all');
+    h.click('undo-btn');
+    expect(h.app.store.all.map((frame) => frame.id)).toEqual(before);
+    expect(h.app.store.unsavedCount).toBe(0);
+    expect(h.el('toast').textContent).toBe('Put back 3 frames');
+  });
+
+  it('marks saved frames, and selects just the unsaved ones', async () => {
+    const h = await framesWith(3);
+    expect(h.el<HTMLButtonElement>('select-unsaved').disabled).toBe(false);
+    h.el('gallery').querySelector<HTMLElement>('.tile')!.click();
+    h.click('download-zip'); // the one selected frame, as a plain download
+    await h.app.whenIdle();
+    const marks = [...h.el('gallery').querySelectorAll('.tile__saved')].map((icon) => !icon.hasAttribute('hidden'));
+    expect(marks).toEqual([true, false, false]);
+    expect(h.el('gallery').querySelector('.tile')!.getAttribute('aria-label')).toMatch(/, saved$/);
+    expect(h.el('gallery-hint').textContent).toContain('2 not saved yet');
+
+    h.click('select-unsaved');
+    expect(h.app.store.all.map((frame) => h.app.store.isSelected(frame.id))).toEqual([false, true, true]);
+    h.click('download-zip');
+    await h.app.whenIdle();
+    expect(h.app.store.unsavedCount).toBe(0);
+    expect(h.el<HTMLButtonElement>('select-unsaved').disabled).toBe(true);
+  });
+
+  it('marks frames saved only when the share sheet shares them', async () => {
+    let outcome: ShareOutcome = 'cancelled';
+    const h = await framesWith(2, { shareFiles: () => Promise.resolve(outcome) });
+    h.click('download-zip');
+    await h.app.whenIdle();
+    expect(h.app.store.unsavedCount).toBe(2);
+    outcome = 'shared';
+    h.click('download-zip');
+    await h.app.whenIdle();
+    expect(h.app.store.unsavedCount).toBe(0);
+  });
+
+  it('says in the viewer when a frame has been saved', async () => {
+    const h = await framesWith(1);
+    h.click('download-zip');
+    await h.app.whenIdle();
+    h.el('gallery').querySelector<HTMLElement>('.tile__view')!.click();
+    expect(h.el('viewer-meta').textContent).toMatch(/ · saved$/);
+  });
+
+  it('goes to the frame typed after a tap on the frame counter', async () => {
+    const h = setup({ duration: 10 });
+    await h.loadVideo();
+    const video = h.el<HTMLVideoElement>('video');
+    const input = h.el<HTMLInputElement>('frame-jump-input');
+    h.click('frame-count');
+    expect(h.el('frame-jump').hidden).toBe(false);
+    expect(h.el('frame-count').hidden).toBe(true);
+    expect(input.value).toBe('1');
+    expect(h.el('frame-jump-total').textContent).toBe('/ 300');
+    expect(document.activeElement).toBe(input);
+    input.value = '54';
+    h.el('frame-jump').dispatchEvent(new Event('submit', { cancelable: true }));
+    expect(video.currentTime).toBeCloseTo(53.5 / 30, 9);
+    expect(h.el('frame-count').textContent).toBe('frame 54 / 300');
+    expect(h.el('frame-jump').hidden).toBe(true);
+    expect(h.el('frame-count').hidden).toBe(false);
+  });
+
+  it('goes there when the field loses focus, keeps to the clip, and stays put on Escape', async () => {
+    const h = setup({ duration: 10 });
+    await h.loadVideo();
+    const video = h.el<HTMLVideoElement>('video');
+    const input = h.el<HTMLInputElement>('frame-jump-input');
+    h.click('frame-count');
+    input.value = '9999';
+    input.dispatchEvent(new Event('blur'));
+    expect(h.el('frame-count').textContent).toBe('frame 300 / 300');
+
+    h.click('frame-count');
+    input.value = '5';
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    expect(h.el('frame-count').textContent).toBe('frame 300 / 300');
+    expect(h.el('frame-jump').hidden).toBe(true);
+
+    h.click('frame-count');
+    input.value = 'abc';
+    input.dispatchEvent(new Event('blur'));
+    expect(h.el('frame-count').textContent).toBe('frame 300 / 300');
+    const seeks = h.media.seeks.length;
+    // The frame already on screen: nothing to do.
+    h.click('frame-count');
+    input.value = '300';
+    input.dispatchEvent(new Event('blur'));
+    expect(h.media.seeks).toHaveLength(seeks);
+    expect(video.currentTime).toBeCloseTo(299.5 / 30, 9);
+  });
+
+  it('does nothing on a tap of the counter before a video is loaded', () => {
+    const h = setup({ duration: 10 });
+    h.click('frame-count');
+    expect(h.el('frame-jump').hidden).toBe(true);
+  });
+});
+
 describe('picking several videos', () => {
   async function grabFrom(h: Harness): Promise<void> {
     h.click('grab-btn');
@@ -1966,14 +2198,21 @@ describe('gallery', () => {
     expect(h.app.store.selectedCount).toBe(0);
   });
 
-  it('deletes the selection and releases its URLs', async () => {
+  it('deletes the selection, and releases its URLs once it can no longer be undone', async () => {
     const h = await withFrames(3);
+    const first = h.app.store.all[0]!;
     h.el('gallery').querySelector<HTMLElement>('.tile')!.click();
     h.click('delete-selected');
 
     expect(h.app.store.count).toBe(2);
-    expect(h.el('toast').textContent).toBe('Deleted 1');
-    expect(h.revoked.length).toBeGreaterThan(0);
+    expect(h.el('undo-bar').hidden).toBe(false);
+    expect(h.el('undo-text').textContent).toBe('Deleted 0:01.000');
+    expect(h.revoked).not.toContain(first.url);
+    // A second delete ends the chance to undo the first.
+    h.click('select-all');
+    h.click('delete-selected');
+    expect(h.el('undo-text').textContent).toBe('Deleted 2 frames');
+    expect(h.revoked).toContain(first.url);
   });
 
   it('disables delete when nothing is selected', async () => {
@@ -2239,8 +2478,20 @@ describe('frame viewer', () => {
     h.click('viewer-delete');
     expect(h.app.store.count).toBe(0);
     expect(h.el('viewer').hidden).toBe(true);
-    // With the viewer gone the message has somewhere visible to go.
-    expect(h.el('toast').textContent).toBe('Deleted 0:01.000');
+    expect(h.el('undo-text').textContent).toBe('Deleted 0:01.000');
+  });
+
+  it('puts a frame deleted in the viewer back with Undo', async () => {
+    const h = await withFrames(2);
+    const shown = h.app.store.all[1]!;
+    open(h, 1);
+    h.click('viewer-delete');
+    expect(h.app.store.count).toBe(1);
+    h.click('undo-btn');
+    expect(h.app.store.all.map((frame) => frame.id)).toEqual([h.app.store.all[0]!.id, shown.id]);
+    expect(h.el('undo-bar').hidden).toBe(true);
+    expect(h.el('toast').textContent).toBe('Put back 1 frame');
+    expect(h.revoked).not.toContain(shown.url);
   });
 
   it('closes when its frame is removed from underneath it', async () => {
