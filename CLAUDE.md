@@ -58,6 +58,11 @@ Worker.
   return (or on the next tap where Safari refuses, e.g. Low Power Mode), and
   batch runs wait for it (`wakeForRun`). Call `wake()` synchronously inside a
   tap handler, before any await, or Safari won't count the tap.
+- Step buttons step on `pointerdown` and repeat while held (`holdToRepeat`); the
+  click that follows a press is ignored unless the press didn't step (asleep:
+  only a click may play, which `wake()` needs). Deletes go through
+  `store.take` and an undo bar; their object URLs are revoked only when the
+  undo window ends (`finishUndo`).
 - Behaviour on iOS Safari cannot be tested here. Chromium via Playwright is the
   nearest check; say so when a change depends on Safari specifics.
 - `package.json` overrides `minimatch` to 11.x under

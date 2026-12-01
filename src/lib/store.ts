@@ -58,6 +58,8 @@ export class FrameStore {
   private counter = 0;
   /** Videos in the order their first frame arrived; the gallery keeps each video's frames together. */
   private videoOrder = new Map<string, number>();
+  /** Frames that have been saved or shared out of the app. */
+  private saved = new Set<string>();
   private readonly revokeUrl: (url: string) => void;
   private readonly maxFrames: number;
 
@@ -198,6 +200,49 @@ export class FrameStore {
     this.frames = [];
     this.videoOrder.clear();
     this.selected.clear();
+    this.saved.clear();
+    this.emit();
+  }
+
+  /**
+   * Remove frames without releasing their URLs, so they can be put back with
+   * `addMany` (an undo). The caller releases them once they are gone for good.
+   * Saved marks are kept, so a frame put back is still marked saved.
+   */
+  take(ids: Iterable<string>): Frame[] {
+    const doomed = new Set(ids);
+    const taken = this.frames.filter((frame) => doomed.has(frame.id));
+    if (taken.length === 0) return [];
+    this.frames = this.frames.filter((frame) => !doomed.has(frame.id));
+    for (const frame of taken) this.selected.delete(frame.id);
+    this.emit();
+    return taken;
+  }
+
+  /** Mark frames as saved or shared out of the app. */
+  markSaved(ids: Iterable<string>): void {
+    let changed = false;
+    for (const id of ids) {
+      if (this.saved.has(id) || !this.frames.some((frame) => frame.id === id)) continue;
+      this.saved.add(id);
+      changed = true;
+    }
+    if (changed) this.emit();
+  }
+
+  isSaved(id: string): boolean {
+    return this.saved.has(id);
+  }
+
+  /** Frames that haven't been saved or shared yet. */
+  get unsavedCount(): number {
+    return this.frames.filter((frame) => !this.saved.has(frame.id)).length;
+  }
+
+  /** Select exactly the frames not yet saved. */
+  selectUnsaved(): void {
+    this.selected.clear();
+    for (const frame of this.frames) if (!this.saved.has(frame.id)) this.selected.add(frame.id);
     this.emit();
   }
 

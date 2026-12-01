@@ -84,7 +84,20 @@
           <div class="scrub__times">
             <span class="scrub__now" id="time-current">0:00.000</span>
             <span class="scrub__frameinfo">
-              <span class="scrub__frame" id="frame-count" hidden></span>
+              <button type="button" class="scrub__frame" id="frame-count" hidden></button>
+              <form class="frame-jump" id="frame-jump" hidden>
+                <input
+                  type="text"
+                  id="frame-jump-input"
+                  class="frame-jump__input"
+                  inputmode="numeric"
+                  pattern="[0-9]*"
+                  enterkeyhint="go"
+                  autocomplete="off"
+                  aria-label="Go to frame number"
+                />
+                <span class="frame-jump__total" id="frame-jump-total"></span>
+              </form>
               <span class="scrub__in-gallery" id="in-gallery" role="img" aria-label="In the gallery" aria-hidden="true">✓</span>
             </span>
             <span class="scrub__total" id="time-total">0:00.000</span>
@@ -270,7 +283,10 @@
           <h2 class="gallery-head__title" id="gallery-title">
             Frames <span class="pill" id="gallery-count">0</span>
           </h2>
-          <button type="button" class="btn btn--small" id="select-all">Select all</button>
+          <div class="gallery-head__actions">
+            <button type="button" class="btn btn--small" id="select-unsaved">Select unsaved</button>
+            <button type="button" class="btn btn--small" id="select-all">Select all</button>
+          </div>
         </div>
         <p class="gallery-head__hint" id="gallery-hint">Tap a frame to select it.</p>
         <div class="segmented segmented--compact" role="radiogroup" aria-label="Order frames by">
@@ -292,6 +308,12 @@
       </section>
     </main>
 
+
+    <!-- After a delete: the frames come back with one tap, for a few seconds. -->
+    <div class="undo-bar" id="undo-bar" hidden role="status">
+      <span class="undo-bar__text" id="undo-text"></span>
+      <button type="button" class="btn btn--small" id="undo-btn">Undo</button>
+    </div>
 
     <!-- Blocking-looking, but never actually blocking: cancel is always live -->
     <div class="overlay" id="progress-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="progress-label">
