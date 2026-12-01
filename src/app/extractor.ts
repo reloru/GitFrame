@@ -284,12 +284,17 @@ export interface Canvas2dLike {
   drawImage(source: never, dx: number, dy: number, dw: number, dh: number): void;
   clearRect(x: number, y: number, w: number, h: number): void;
   getImageData(sx: number, sy: number, sw: number, sh: number): RGBAImage;
+  /** Where the browser has it: what the context was actually created with. */
+  getContextAttributes?(): { readonly colorSpace?: string };
 }
+
+/** The colour spaces a 2D canvas can be asked for. */
+export type CanvasColourSpace = 'srgb' | 'display-p3';
 
 export interface CanvasLike {
   width: number;
   height: number;
-  getContext(contextId: '2d'): Canvas2dLike | null;
+  getContext(contextId: '2d', options?: { readonly colorSpace?: CanvasColourSpace }): Canvas2dLike | null;
   toBlob(callback: (blob: Blob | null) => void, type?: string, quality?: number): void;
 }
 
@@ -324,6 +329,33 @@ export interface RendererOptions {
    * of it — tens of megabytes per 4K frame — to paint a thumb-sized picture.
    */
   readonly thumbEdge?: number;
+  /**
+   * Colour space of the saved frame and its thumbnail. `display-p3` keeps the
+   * wider colour phone videos are recorded in, and the browser embeds a
+   * Display P3 profile in the file so it is shown as such. Default: sRGB.
+   */
+  readonly colourSpace?: CanvasColourSpace;
+}
+
+/**
+ * Whether this browser can draw into a Display P3 canvas. A browser that
+ * doesn't know the option ignores it and hands back an sRGB context, so this
+ * asks the context what it actually is.
+ */
+export function supportsWideColour(createCanvas: () => CanvasLike = defaultCanvasFactory): boolean {
+  try {
+    const canvas = createCanvas();
+    canvas.width = 1;
+    canvas.height = 1;
+    const ctx = canvas.getContext('2d', { colorSpace: 'display-p3' });
+    if (!ctx) return false;
+    const attributes = ctx.getContextAttributes?.();
+    if (attributes) return attributes.colorSpace === 'display-p3';
+    const pixels = ctx.getImageData(0, 0, 1, 1) as RGBAImage & { readonly colorSpace?: string };
+    return pixels.colorSpace === 'display-p3';
+  } catch {
+    return false;
+  }
 }
 
 export const THUMB_QUALITY = 0.8;
@@ -351,6 +383,7 @@ export function createCanvasRenderer(options: RendererOptions): FrameRenderer {
   let thumbCanvas: CanvasLike | null = null;
   const thumbEdge = options.thumbEdge ?? 0;
   const quality = qualityFor(options.format, options.quality);
+  const contextOptions = options.colourSpace === 'display-p3' ? { colorSpace: options.colourSpace } : undefined;
 
   /** Draw the frame at scoring size. Returns the context to read it back from, or null. */
   function drawForSharpness(video: VideoLike, source: Size): { ctx: Canvas2dLike; size: Size } | null {
@@ -374,7 +407,7 @@ export function createCanvasRenderer(options: RendererOptions): FrameRenderer {
     thumbCanvas ??= factory();
     thumbCanvas.width = small.width;
     thumbCanvas.height = small.height;
-    const ctx = thumbCanvas.getContext('2d');
+    const ctx = thumbCanvas.getContext('2d', contextOptions);
     if (!ctx) return null;
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
@@ -394,7 +427,7 @@ export function createCanvasRenderer(options: RendererOptions): FrameRenderer {
 
     canvas.width = size.width;
     canvas.height = size.height;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', contextOptions);
     if (!ctx) throw new Error('Canvas 2D context unavailable');
 
     ctx.imageSmoothingEnabled = true;

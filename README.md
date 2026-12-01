@@ -64,6 +64,9 @@ The mobile requirements drove most of the design:
 - Duplicate grabs are flagged before they land: a frame already in the gallery
   warns instead of capturing, and a second tap within the window keeps it anyway
 - PNG, JPG, or WebP output with a quality slider and longest-edge downscaling
+- Standard or wide (Display P3) colour, where the browser supports it: wide
+  keeps more of the colour phone videos record, and the saved file carries a
+  Display P3 profile
 - Pick several videos at once from Photos or Files; Next video loads the next
   one (round to the first after the last), and the gallery keeps every
   video's frames, each saved under its own video's name

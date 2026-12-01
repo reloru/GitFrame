@@ -532,6 +532,12 @@ describe('settings', () => {
     expect(normalizeSettings({ mode: 'count' }).mode).toBe('count');
   });
 
+  it('keeps wide colour when asked, and standard otherwise', () => {
+    expect(normalizeSettings({ colour: 'p3' }).colour).toBe('p3');
+    expect(normalizeSettings({ colour: 'cmyk' }).colour).toBe('srgb');
+    expect(normalizeSettings({}).colour).toBe('srgb');
+  });
+
   it('keeps every-frame mode when asked', () => {
     expect(normalizeSettings({ mode: 'every-frame' }).mode).toBe('every-frame');
     expect(normalizeSettings({ mode: 'every-other' }).mode).toBe('interval');

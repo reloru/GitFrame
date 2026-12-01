@@ -58,10 +58,13 @@ export function videoKeyFor(source: VideoSource | null | undefined): string {
 export function outputSignature(settings: Settings): string {
   const format = formatById(settings.formatId);
   const quality = qualityFor(format, settings.quality);
+  // Wide colour is a different file; standard colour adds nothing, so
+  // signatures from before the option existed still match.
+  const colour = settings.colour === 'p3' ? ':p3' : '';
   return `${format.id}:${quality === undefined ? '-' : quality.toFixed(2)}:${Math.max(
     0,
     Math.floor(settings.maxEdge),
-  )}`;
+  )}${colour}`;
 }
 
 /** The parts of a capture that decide whether it duplicates another. */
