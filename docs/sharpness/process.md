@@ -438,3 +438,21 @@ moving subject on a steady shot the earlier +8 points were noise. When the
 whole frame shakes, the tap costs about 11 points. Concept 5 now says
 exactly that, uses the third-of-the-short-side box, and stays off by
 default.
+
+## 21. The owner's real videos: the score doesn't work there
+
+After the write-up was merged, the owner ran the app on their own videos.
+The scores across 56 frames were all 54–56, and the frames that look
+noticeably sharper or softer weren't distinguishable by them.
+
+Splitting the BSD window test by how different the frames in each window
+really are shows why the earlier results looked better than this: 887 of the
+1,088 windows had large differences (≥ 0.08 SSIM), where the metric removes
+80% of a random pick's shortfall; with moderate differences (0.03–0.08) it
+removes 58%. BSD sequences span 24–78 in score; the owner's clip spans 2
+points, which rounding to whole numbers flattens further (a third of BSD
+windows already tie for the top score after rounding).
+
+So the "today's metric is the best candidate" finding holds for heavy
+camera shake only. The README now says so up front, and the concepts are on
+hold until a measure is shown to work on real phone clips.
