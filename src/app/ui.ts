@@ -74,7 +74,7 @@ const FRAME_TIME_MATCH_SECONDS = 0.00025;
 type SkipFrames = 3 | 6;
 /** Longest edge of a gallery tile's thumbnail: a two-column tile at 3x is under 600px wide. */
 const THUMB_MAX_EDGE = 512;
-/** How long "Clear all" stays armed for its confirming second tap. */
+/** How long "Delete all frames" stays armed for its confirming second tap. */
 const CLEAR_CONFIRM_MS = 4000;
 /** A horizontal drag at least this long, in CSS px, turns the viewer's page or steps the video a frame. */
 const SWIPE_MIN_PX = 48;
@@ -215,7 +215,9 @@ export function createApp(deps: UiDeps): AppHandle {
     galleryCount: must<HTMLElement>(doc, 'gallery-count'),
     galleryHint: must<HTMLElement>(doc, 'gallery-hint'),
     selectAll: must<HTMLButtonElement>(doc, 'select-all'),
+    selectSaved: must<HTMLButtonElement>(doc, 'select-saved'),
     selectUnsaved: must<HTMLButtonElement>(doc, 'select-unsaved'),
+    clearSelection: must<HTMLButtonElement>(doc, 'clear-selection'),
     undoBar: must<HTMLElement>(doc, 'undo-bar'),
     undoText: must<HTMLElement>(doc, 'undo-text'),
     undoBtn: must<HTMLButtonElement>(doc, 'undo-btn'),
@@ -807,6 +809,8 @@ export function createApp(deps: UiDeps): AppHandle {
     const files = Array.from(el.fileInput.files ?? []);
     if (files.length === 0) return;
     picked = files;
+    // The gallery shows the videos in the order they were picked, as Next video goes through them.
+    store.rankVideos(files.map((file) => videoKeyFor(file)));
     loadPicked(0);
   });
 
@@ -1591,9 +1595,25 @@ export function createApp(deps: UiDeps): AppHandle {
     el.sortSharp.setAttribute('aria-checked', sortBySharpness ? 'true' : 'false');
   }
 
-  /** Frames in the order the gallery shows them. */
+  /**
+   * Frames in the order the gallery shows them: each video's frames together,
+   * videos in the order they were picked (as the store keeps them), and each
+   * video's frames by time or sharpest first. Sharpest first stays within a
+   * video: scores from different videos aren't comparable.
+   */
   function displayOrder(): readonly Frame[] {
-    return sortBySharpness ? bySharpness(store.all) : store.all;
+    return sortBySharpness ? videoGroups(store.all).flatMap((group) => bySharpness(group)) : store.all;
+  }
+
+  /** Frames in store order, split into one run per video. */
+  function videoGroups(frames: readonly Frame[]): Frame[][] {
+    const groups: Frame[][] = [];
+    for (const frame of frames) {
+      const last = groups[groups.length - 1];
+      if (last && last[0]!.videoKey === frame.videoKey) last.push(frame);
+      else groups.push([frame]);
+    }
+    return groups;
   }
 
   interface TileParts {
@@ -1606,6 +1626,26 @@ export function createApp(deps: UiDeps): AppHandle {
 
   /** Tiles by frame id, kept across renders — see renderGallery. */
   const tiles = new Map<string, TileParts>();
+
+  interface GroupHeader {
+    readonly item: HTMLLIElement;
+    readonly count: HTMLElement;
+  }
+
+  /** The name over each video's frames, by video, kept across renders like the tiles. */
+  const headers = new Map<string, GroupHeader>();
+
+  function buildHeader(frame: Frame): GroupHeader {
+    const item = doc.createElement('li');
+    item.className = 'gallery__group';
+    const name = doc.createElement('h3');
+    name.className = 'gallery__group-name';
+    name.textContent = frame.source;
+    const count = doc.createElement('span');
+    count.className = 'gallery__group-count';
+    item.append(name, count);
+    return { item, count };
+  }
 
   function buildViewIcon(): SVGElement {
     const ns = 'http://www.w3.org/2000/svg';
@@ -1710,6 +1750,12 @@ export function createApp(deps: UiDeps): AppHandle {
         ? `${selected} selected · ${formatBytes(store.totalBytes)} total${notSaved}`
         : `Tap a frame to select it, or its corner arrows to view it · ${formatBytes(store.totalBytes)} total${notSaved}`;
     el.deleteSelected.disabled = selected === 0;
+    el.clearSelection.hidden = selected === 0;
+    // Each select button takes its selection back off when tapped again.
+    el.selectAll.textContent = store.allSelected ? 'Deselect all' : 'Select all';
+    el.selectSaved.textContent = store.savedSelected ? 'Deselect saved' : 'Select saved';
+    el.selectUnsaved.textContent = store.unsavedSelected ? 'Deselect unsaved' : 'Select unsaved';
+    el.selectSaved.disabled = store.savedCount === 0;
     el.selectUnsaved.disabled = unsaved === 0;
     el.downloadLabel.textContent =
       selected > 0
@@ -1717,9 +1763,28 @@ export function createApp(deps: UiDeps): AppHandle {
         : `Download all ${frames.length}`;
 
     const ordered = displayOrder();
+    // With frames from more than one video, each video's run starts with its name.
+    const first = ordered[0];
+    const several = first !== undefined && ordered.some((frame) => frame.videoKey !== first.videoKey);
+    const perVideo = new Map<string, number>();
+    for (const frame of ordered) perVideo.set(frame.videoKey, (perVideo.get(frame.videoKey) ?? 0) + 1);
     const live = new Set<string>();
+    const liveHeaders = new Set<string>();
     const items: HTMLLIElement[] = [];
+    let previousVideo: string | null = null;
     for (const frame of ordered) {
+      if (several && frame.videoKey !== previousVideo) {
+        let header = headers.get(frame.videoKey);
+        if (!header) {
+          header = buildHeader(frame);
+          headers.set(frame.videoKey, header);
+        }
+        const count = perVideo.get(frame.videoKey) ?? 0;
+        header.count.textContent = count === 1 ? '1 frame' : `${count} frames`;
+        liveHeaders.add(frame.videoKey);
+        items.push(header.item);
+      }
+      previousVideo = frame.videoKey;
       live.add(frame.id);
       let parts = tiles.get(frame.id);
       if (!parts) {
@@ -1737,6 +1802,9 @@ export function createApp(deps: UiDeps): AppHandle {
     }
     for (const id of [...tiles.keys()]) {
       if (!live.has(id)) tiles.delete(id);
+    }
+    for (const key of [...headers.keys()]) {
+      if (!liveHeaders.has(key)) headers.delete(key);
     }
 
     const current = el.gallery.children;
@@ -1770,14 +1838,21 @@ export function createApp(deps: UiDeps): AppHandle {
   });
 
   on(el.selectAll, 'click', () => {
-    if (store.selectedCount === store.count && store.count > 0) {
-      store.clearSelection();
-    } else {
-      store.selectAll();
-    }
+    if (store.allSelected) store.clearSelection();
+    else store.selectAll();
   });
 
-  on(el.selectUnsaved, 'click', () => store.selectUnsaved());
+  on(el.selectSaved, 'click', () => {
+    if (store.savedSelected) store.clearSelection();
+    else store.selectSaved();
+  });
+
+  on(el.selectUnsaved, 'click', () => {
+    if (store.unsavedSelected) store.clearSelection();
+    else store.selectUnsaved();
+  });
+
+  on(el.clearSelection, 'click', () => store.clearSelection());
 
   on(el.deleteSelected, 'click', () => {
     const ids = store.all.filter((frame) => store.isSelected(frame.id)).map((frame) => frame.id);
@@ -1822,9 +1897,9 @@ export function createApp(deps: UiDeps): AppHandle {
   });
 
   /**
-   * "Clear all" sits a thumb's width from "Delete selected" and throws away
-   * frames that exist nowhere else, so with more than one frame at stake it
-   * takes a second tap. The offer lapses on its own and on any gallery change.
+   * "Delete all frames" throws away frames that exist nowhere else, so with
+   * more than one frame at stake it takes a second tap. The offer lapses on
+   * its own and on any gallery change.
    */
   let clearArmed = false;
   let clearTimer: unknown;
@@ -1832,13 +1907,13 @@ export function createApp(deps: UiDeps): AppHandle {
   function disarmClear(): void {
     clearArmed = false;
     timers.clearTimeout(clearTimer);
-    el.clearAll.textContent = 'Clear all';
+    el.clearAll.textContent = 'Delete all frames';
   }
 
   on(el.clearAll, 'click', () => {
     if (store.count > 1 && !clearArmed) {
       clearArmed = true;
-      el.clearAll.textContent = `Tap again to clear ${store.count}`;
+      el.clearAll.textContent = `Tap again to delete all ${store.count}`;
       clearTimer = timers.setTimeout(disarmClear, CLEAR_CONFIRM_MS);
       return;
     }

@@ -28,26 +28,27 @@ export const DUPLICATE_TOLERANCE_SECONDS = 0.001;
 export interface VideoSource {
   readonly name?: unknown;
   readonly size?: unknown;
-  readonly lastModified?: unknown;
 }
 
 /**
- * Stable identifier for a loaded video.
+ * Stable identifier for a loaded video: its byte size and file name.
  *
- * Size and modification time lead so that a name containing the separator can't
- * be read as another field. Re-loading the same file later in the session
- * reproduces the key, which is what lets the check survive a change of video
- * and back again.
+ * Re-loading the same file later in the session reproduces the key, which is
+ * what keeps one video's frames together in the gallery and lets the duplicate
+ * check survive a change of video and back again. The modification time is
+ * left out: Safari re-reads it on every access and, when it can't read the
+ * file's date, returns the current time, so one video got a new key each time
+ * it was loaded. Two different videos with the same name and the same size to
+ * the byte are not a real case.
+ *
+ * Size leads so that a name containing the separator can't be read as
+ * another field.
  */
 export function videoKeyFor(source: VideoSource | null | undefined): string {
   if (!source) return '';
   const name = typeof source.name === 'string' ? source.name : '';
   const size = typeof source.size === 'number' && Number.isFinite(source.size) ? Math.floor(source.size) : -1;
-  const modified =
-    typeof source.lastModified === 'number' && Number.isFinite(source.lastModified)
-      ? Math.floor(source.lastModified)
-      : -1;
-  return `${size}:${modified}:${name}`;
+  return `${size}:${name}`;
 }
 
 /**

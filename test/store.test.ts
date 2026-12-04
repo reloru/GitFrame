@@ -60,6 +60,31 @@ describe('FrameStore', () => {
     expect(store.all.map((frame) => frame.videoKey)).toEqual(['dog', 'beach']);
   });
 
+  it('orders videos as they were picked, after any video already in the gallery', () => {
+    const listener = vi.fn();
+    store.subscribe(listener);
+    // Nothing in the gallery yet: ranking alone changes nothing to show.
+    store.rankVideos(['beach', 'dog', 'cat']);
+    expect(listener).not.toHaveBeenCalled();
+    store.add(makeFrame(store, 4, 10, { videoKey: 'cat' }));
+    store.add(makeFrame(store, 2, 10, { videoKey: 'dog' }));
+    store.add(makeFrame(store, 7, 10, { videoKey: 'beach' }));
+    store.add(makeFrame(store, 1, 10, { videoKey: 'beach' }));
+    expect(store.all.map((frame) => `${frame.videoKey}@${frame.time}`)).toEqual([
+      'beach@1',
+      'beach@7',
+      'dog@2',
+      'cat@4',
+    ]);
+    // A later pick goes after; a video picked again keeps its place.
+    store.add(makeFrame(store, 0, 10, { videoKey: 'bird' }));
+    listener.mockClear();
+    store.rankVideos(['fish', 'dog']);
+    expect(listener).toHaveBeenCalledTimes(1);
+    store.add(makeFrame(store, 3, 10, { videoKey: 'fish' }));
+    expect(store.all.map((frame) => frame.videoKey)).toEqual(['beach', 'beach', 'dog', 'cat', 'bird', 'fish']);
+  });
+
   it('takes frames out without releasing their URLs, and puts them back', () => {
     const frames = [makeFrame(store, 1), makeFrame(store, 2), makeFrame(store, 3)];
     store.addMany(frames);
@@ -85,8 +110,21 @@ describe('FrameStore', () => {
     expect(listener).toHaveBeenCalledTimes(1);
     expect(store.isSaved(frames[0]!.id)).toBe(true);
     expect(store.unsavedCount).toBe(2);
+    expect(store.savedCount).toBe(1);
     store.selectUnsaved();
     expect(frames.map((frame) => store.isSelected(frame.id))).toEqual([false, true, true]);
+    expect(store.unsavedSelected).toBe(true);
+    expect(store.savedSelected).toBe(false);
+    expect(store.allSelected).toBe(false);
+    store.selectSaved();
+    expect(frames.map((frame) => store.isSelected(frame.id))).toEqual([true, false, false]);
+    expect(store.savedSelected).toBe(true);
+    expect(store.unsavedSelected).toBe(false);
+    // A selection that only overlaps the saved set is not "the saved frames".
+    store.toggleSelection(frames[1]!.id);
+    expect(store.savedSelected).toBe(false);
+    store.selectAll();
+    expect(store.allSelected).toBe(true);
     store.clear();
     expect(store.isSaved(frames[0]!.id)).toBe(false);
   });
@@ -183,6 +221,10 @@ describe('FrameStore', () => {
   });
 
   it('selects and clears the whole set', () => {
+    // With nothing in the gallery, nothing counts as all, saved or unsaved selected.
+    expect(store.allSelected).toBe(false);
+    expect(store.savedSelected).toBe(false);
+    expect(store.unsavedSelected).toBe(false);
     store.add(makeFrame(store, 1));
     store.add(makeFrame(store, 2));
 

@@ -56,7 +56,10 @@ export class FrameStore {
   private selected = new Set<string>();
   private listeners = new Set<StoreListener>();
   private counter = 0;
-  /** Videos in the order their first frame arrived; the gallery keeps each video's frames together. */
+  /**
+   * Where each video's frames go in the gallery: in the order the videos were
+   * picked (see `rankVideos`), else the order their first frame arrived.
+   */
   private videoOrder = new Map<string, number>();
   /** Frames that have been saved or shared out of the app. */
   private saved = new Set<string>();
@@ -150,11 +153,26 @@ export class FrameStore {
   }
 
   private push(frame: Frame): void {
-    if (!this.videoOrder.has(frame.videoKey)) this.videoOrder.set(frame.videoKey, this.videoOrder.size);
+    this.rank(frame.videoKey);
     this.frames.push(frame);
   }
 
-  /** One video's frames together, videos in the order they were first grabbed from, each in time order. */
+  private rank(videoKey: string): void {
+    if (!this.videoOrder.has(videoKey)) this.videoOrder.set(videoKey, this.videoOrder.size);
+  }
+
+  /**
+   * Videos just picked, in the order they were picked: their frames go in this
+   * order, after any video already known. A video already known keeps its place.
+   */
+  rankVideos(videoKeys: Iterable<string>): void {
+    for (const key of videoKeys) this.rank(key);
+    if (this.frames.length === 0) return;
+    this.sort();
+    this.emit();
+  }
+
+  /** One video's frames together, videos in pick order (see `rankVideos`), each in time order. */
   private sort(): void {
     const order = (frame: Frame): number => this.videoOrder.get(frame.videoKey) ?? 0;
     this.frames.sort((a, b) => order(a) - order(b) || a.time - b.time || a.id.localeCompare(b.id));
@@ -239,11 +257,45 @@ export class FrameStore {
     return this.frames.filter((frame) => !this.saved.has(frame.id)).length;
   }
 
+  /** Frames that have been saved or shared. */
+  get savedCount(): number {
+    return this.frames.length - this.unsavedCount;
+  }
+
   /** Select exactly the frames not yet saved. */
   selectUnsaved(): void {
+    this.selectExactly((frame) => !this.saved.has(frame.id));
+  }
+
+  /** Select exactly the frames already saved. */
+  selectSaved(): void {
+    this.selectExactly((frame) => this.saved.has(frame.id));
+  }
+
+  /** Every frame is selected (and there is at least one). */
+  get allSelected(): boolean {
+    return this.frames.length > 0 && this.selected.size === this.frames.length;
+  }
+
+  /** The selection is exactly the saved frames (and there is at least one). */
+  get savedSelected(): boolean {
+    return this.selectionIs((frame) => this.saved.has(frame.id));
+  }
+
+  /** The selection is exactly the frames not yet saved (and there is at least one). */
+  get unsavedSelected(): boolean {
+    return this.selectionIs((frame) => !this.saved.has(frame.id));
+  }
+
+  private selectExactly(wanted: (frame: Frame) => boolean): void {
     this.selected.clear();
-    for (const frame of this.frames) if (!this.saved.has(frame.id)) this.selected.add(frame.id);
+    for (const frame of this.frames) if (wanted(frame)) this.selected.add(frame.id);
     this.emit();
+  }
+
+  private selectionIs(wanted: (frame: Frame) => boolean): boolean {
+    if (this.selected.size === 0) return false;
+    return this.frames.every((frame) => wanted(frame) === this.selected.has(frame.id));
   }
 
   toggleSelection(id: string): boolean {

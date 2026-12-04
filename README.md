@@ -68,19 +68,24 @@ The mobile requirements drove most of the design:
 - Standard or wide (Display P3) colour, where the browser supports it: wide
   keeps more of the colour phone videos record, and the saved file carries a
   Display P3 profile
-- Pick several videos at once from Photos or Files; Next video loads the next
-  one (round to the first after the last), and the gallery keeps every
-  video's frames, each saved under its own video's name
-- A sharpness score on every frame, and a gallery order that puts the sharpest first
+- Pick several videos at once from Photos or Files; Next video (under Grab)
+  loads the next one, round to the first after the last. The gallery keeps
+  every video's frames together, videos in the order you picked them, each
+  under its video's name and saved under that name
+- A sharpness score on every frame, and a gallery order that puts the sharpest
+  first within each video
 - A full-screen viewer: tap the arrows in a tile's corner to see the frame at
   full size, page or swipe through the gallery, pinch to zoom, select, save or
   delete it, or send the video back to the moment it came from
-- Deleting frames (one, a selection, or Clear all) can be undone for a few
-  seconds
-- Frames you have saved or shared get a small green mark, and "Select unsaved"
-  picks the rest, since nothing survives the tab being closed or reloaded
-- Tap to select frames; save one as an image or many through the share sheet
-  (a ZIP where there is no share sheet)
+- Deleting frames (one, a selection, or Delete all frames) can be undone for a
+  few seconds
+- Frames you have saved or shared get a small green mark. "Select saved" and
+  "Select unsaved" pick either set, since nothing survives the tab being closed
+  or reloaded; tapped again, each select button (Select all too) takes its
+  selection back off
+- Tap to select frames; Delete and Download stay at the bottom of the screen
+  while you scroll the gallery. Save one as an image or many through the share
+  sheet (a ZIP where there is no share sheet)
 - Runs offline once loaded — there is nothing to talk to
 
 ## Built for long runs on a phone
@@ -99,8 +104,8 @@ The mobile requirements drove most of the design:
   back, the app plays it for an instant, muted, and returns to the same frame,
   so the picture moves again and grabs aren't black. Where Safari won't allow
   that (Low Power Mode), your next tap does it, and a batch run asks for a tap.
-- "Clear all" asks for a second tap when more than one frame is at stake —
-  frames exist nowhere but in the page.
+- "Delete all frames" asks for a second tap when more than one frame is at
+  stake — frames exist nowhere but in the page.
 
 ## Development
 

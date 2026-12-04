@@ -43,6 +43,15 @@ Worker.
   `requestVideoFrameCallback` time matches the trimmed layout exactly and the
   file's doesn't. Any other reported time is no evidence: never fall back to
   the grid on a mismatch (on iPhone that replaced correct times with wrong ones).
+- A video is identified by byte size and file name (`videoKeyFor`), never by
+  `lastModified`: Safari re-reads it on every access and can return the
+  current time, which split one video's frames into several gallery groups.
+  The gallery groups frames by video, videos in pick order (`rankVideos`),
+  with a name row per video when there is more than one; sharpest-first sorts
+  within a video.
+- `html, body` use `overflow-x: clip`, not `hidden`: `hidden` makes body a
+  scroll container that never scrolls, and the gallery's sticky Delete /
+  Download bar (`#gallery-bar`) would stop sticking.
 - Duplicates are the same frame (`frameTime`), not the same playhead, at any
   output settings. The gallery never holds two copies of a frame: Grab on a
   grabbed frame moves to the next frame (last → first), batch runs skip them.

@@ -42,8 +42,12 @@ html,
 body {
   margin: 0;
   padding: 0;
-  /* The single most important line for "no sideways zooming weirdness". */
+  /* The single most important line for "no sideways zooming weirdness".
+     clip, not hidden: hidden makes body a scroll container that never
+     scrolls, and position: sticky inside it (the gallery's Delete / Download
+     bar) then never sticks. hidden stays as the fallback for old browsers. */
   overflow-x: hidden;
+  overflow-x: clip;
   max-width: 100%;
 }
 
@@ -88,13 +92,12 @@ canvas {
 /* Top bar                                                             */
 /* ------------------------------------------------------------------ */
 
+/* Scrolls away with the page: on a phone the screen is better spent on the
+   video and the gallery than on a title. */
 .topbar {
   padding: calc(var(--safe-t) + 14px) var(--pad) 12px;
   border-bottom: 1px solid var(--line);
   background: var(--surface);
-  position: sticky;
-  top: 0;
-  z-index: 5;
 }
 
 .topbar__title {
@@ -649,7 +652,7 @@ main {
   color: var(--danger);
 }
 
-/* "Choose videos" and, when several were picked, "Next video", side by side. */
+/* "Choose videos" and, when several were picked, "Next video", side by side under Grab. */
 .video-switch {
   display: flex;
   gap: 8px;
@@ -769,11 +772,6 @@ main {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-}
-
-.gallery-head__actions {
-  display: flex;
-  gap: 8px;
 }
 
 .gallery-head__title {
@@ -943,13 +941,94 @@ main {
   color: #04231a;
 }
 
-.gallery-actions {
-  display: flex;
-  gap: 10px;
+/* Select all / saved / unsaved: three equal columns. On the narrowest phones a
+   label wraps onto a second line inside its button rather than pushing the row
+   wider than the screen. */
+.select-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
 }
 
-.gallery-actions .btn {
+.select-row .btn {
+  min-width: 0;
+  padding: 4px 6px;
+  font-size: 14px;
+  line-height: 1.2;
+  text-align: center;
+}
+
+/* A video's name over its frames, when the gallery holds more than one video. */
+.gallery__group {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.gallery__group:first-child {
+  margin-top: 0;
+}
+
+.gallery__group-name {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.gallery__group-count {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Delete and Download. Sticky inside the gallery section: held at the bottom
+   of the screen while the gallery is on it, resting after the last frame at
+   the end. Being inside the section, it never covers Grab or Extract frames. */
+.gallery-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 4;
+  display: flex;
+  gap: 8px;
+  margin: 0 calc(-1 * var(--pad));
+  padding: 10px var(--pad) calc(10px + var(--safe-b));
+  background: var(--bg);
+  border-top: 1px solid var(--line);
+}
+
+.gallery-bar .btn {
+  min-height: var(--tap);
+  padding: 0 10px;
+  line-height: 1.2;
+  text-align: center;
+}
+
+.gallery-bar__clear {
+  flex: 0 0 var(--tap);
+  font-size: 18px;
+}
+
+.gallery-bar__delete {
   flex: 1 1 0;
+}
+
+.gallery-bar__download {
+  flex: 2 1 0;
+}
+
+.gallery-clear {
+  align-self: center;
+  color: var(--danger);
+  border-color: transparent;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1106,7 +1185,8 @@ body.is-locked {
   position: fixed;
   left: 50%;
   top: auto;
-  bottom: calc(24px + var(--safe-b));
+  /* Clear of the gallery's Delete / Download bar, which can be held at the bottom of the screen. */
+  bottom: calc(86px + var(--safe-b));
   transform: translateX(-50%);
   pointer-events: none;
   background: var(--surface-2);
@@ -1126,7 +1206,8 @@ body.is-locked {
   position: fixed;
   left: 16px;
   right: 16px;
-  bottom: calc(16px + var(--safe-b));
+  /* Clear of the gallery's Delete / Download bar, so another delete is one tap away. */
+  bottom: calc(82px + var(--safe-b));
   z-index: 31;
   display: flex;
   align-items: center;
@@ -1151,6 +1232,11 @@ body.is-locked {
     width: 440px;
     transform: translateX(-50%);
   }
+}
+
+/* The viewer has no gallery bar: the undo bar goes back to the bottom edge. */
+body.is-locked .undo-bar {
+  bottom: calc(16px + var(--safe-b));
 }
 
 /* Over the viewer, a message sits on the picture rather than on the buttons. */
