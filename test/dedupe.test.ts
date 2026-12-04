@@ -18,26 +18,30 @@ function grab(time: number, overrides: Partial<GrabIdentity> = {}): GrabIdentity
 }
 
 describe('videoKeyFor', () => {
-  it('distinguishes files that differ in any identifying field', () => {
-    const base = { name: 'clip.mp4', size: 1024, lastModified: 1700000000000 };
+  it('distinguishes files that differ in name or size', () => {
+    const base = { name: 'clip.mp4', size: 1024 };
     const key = videoKeyFor(base);
     expect(videoKeyFor({ ...base })).toBe(key);
     expect(videoKeyFor({ ...base, name: 'other.mp4' })).not.toBe(key);
     expect(videoKeyFor({ ...base, size: 1025 })).not.toBe(key);
-    expect(videoKeyFor({ ...base, lastModified: 1700000000001 })).not.toBe(key);
+  });
+
+  it('ignores the modification time, which Safari can report differently on every read', () => {
+    const first = { name: 'clip.mp4', size: 1024, lastModified: 1700000000000 };
+    const later = { name: 'clip.mp4', size: 1024, lastModified: 1700000009999 };
+    expect(videoKeyFor(later)).toBe(videoKeyFor(first));
   });
 
   it('cannot be confused by a name containing the field separator', () => {
-    // Size and mtime lead, so `name` is always the unambiguous remainder.
-    expect(videoKeyFor({ name: '1:2:x.mp4', size: 3, lastModified: 4 })).not.toBe(
-      videoKeyFor({ name: 'x.mp4', size: 3, lastModified: 4 }),
-    );
+    // Size leads, so `name` is always the unambiguous remainder.
+    expect(videoKeyFor({ name: '3:x.mp4', size: 3 })).not.toBe(videoKeyFor({ name: 'x.mp4', size: 33 }));
+    expect(videoKeyFor({ name: '1:x.mp4', size: 3 })).toBe('3:1:x.mp4');
   });
 
   it('yields an empty key for a missing or unreadable source', () => {
     expect(videoKeyFor(null)).toBe('');
     expect(videoKeyFor(undefined)).toBe('');
-    expect(videoKeyFor({ name: 42, size: 'big', lastModified: Number.NaN })).toBe('-1:-1:');
+    expect(videoKeyFor({ name: 42, size: 'big' })).toBe('-1:');
   });
 });
 

@@ -137,6 +137,12 @@
           Grab this frame
         </button>
 
+        <!-- Under Grab, where the thumb already is, rather than inside the settings. -->
+        <div class="video-switch">
+          <button type="button" class="btn btn--small btn--ghost" id="change-video">Choose videos</button>
+          <button type="button" class="btn btn--small" id="next-video" hidden>Next video</button>
+        </div>
+
         <!-- Output settings -->
         <details class="panel" id="settings-panel" open>
           <summary class="panel__summary">Output settings</summary>
@@ -200,10 +206,6 @@
               <div class="segmented" role="radiogroup" aria-labelledby="colour-label" id="colour-group"></div>
             </div>
 
-            <div class="video-switch">
-              <button type="button" class="btn btn--ghost" id="change-video">Choose videos</button>
-              <button type="button" class="btn" id="next-video" hidden>Next video</button>
-            </div>
           </div>
         </details>
 
@@ -290,12 +292,13 @@
           <h2 class="gallery-head__title" id="gallery-title">
             Frames <span class="pill" id="gallery-count">0</span>
           </h2>
-          <div class="gallery-head__actions">
-            <button type="button" class="btn btn--small" id="select-unsaved">Select unsaved</button>
-            <button type="button" class="btn btn--small" id="select-all">Select all</button>
-          </div>
         </div>
         <p class="gallery-head__hint" id="gallery-hint">Tap a frame to select it.</p>
+        <div class="select-row" role="group" aria-label="Select frames">
+          <button type="button" class="btn btn--small" id="select-all">Select all</button>
+          <button type="button" class="btn btn--small" id="select-saved">Select saved</button>
+          <button type="button" class="btn btn--small" id="select-unsaved">Select unsaved</button>
+        </div>
         <div class="segmented segmented--compact" role="radiogroup" aria-label="Order frames by">
           <button type="button" class="segmented__btn is-active" id="sort-time" role="radio" aria-checked="true">
             Time
@@ -305,13 +308,18 @@
           </button>
         </div>
         <ul class="gallery" id="gallery"></ul>
-        <div class="gallery-actions">
-          <button type="button" class="btn btn--small btn--danger" id="delete-selected">Delete selected</button>
-          <button type="button" class="btn btn--small btn--ghost" id="clear-all">Clear all</button>
+        <!-- Stays at the bottom of the screen while the gallery is on it, so a
+             selection made anywhere in the gallery can be acted on at once. -->
+        <div class="gallery-bar" id="gallery-bar" role="group" aria-label="Gallery actions">
+          <button type="button" class="btn btn--icon gallery-bar__clear" id="clear-selection" aria-label="Deselect all" hidden>
+            <span aria-hidden="true">✕</span>
+          </button>
+          <button type="button" class="btn btn--danger gallery-bar__delete" id="delete-selected">Delete</button>
+          <button type="button" class="btn btn--accent gallery-bar__download" id="download-zip">
+            <span id="download-label">Download all</span>
+          </button>
         </div>
-        <button type="button" class="btn btn--accent btn--jumbo" id="download-zip">
-          <span id="download-label">Download all</span>
-        </button>
+        <button type="button" class="btn btn--small btn--ghost gallery-clear" id="clear-all">Delete all frames</button>
       </section>
     </main>
 

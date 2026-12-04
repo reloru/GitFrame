@@ -10,6 +10,7 @@ vi.setConfig({ testTimeout: 20_000 });
 import type { TimerLike } from '../src/app/extractor.js';
 import { createApp, type AppHandle, type ShareCandidate, type ShareOutcome, type UiDeps } from '../src/app/ui.js';
 import { FakeCanvas } from './helpers/fakes.js';
+import type { Frame } from '../src/lib/store.js';
 import { mountMarkup, patchVideo, setFiles, tick, type FakeMedia } from './helpers/dom.js';
 
 /**
@@ -589,18 +590,30 @@ describe('layout', () => {
     const at = (id: string) => ids.indexOf(id);
     expect(at('grab-btn')).toBeLessThan(at('settings-panel'));
     expect(at('settings-panel')).toBeLessThan(at('auto-panel'));
+    // Choose videos and Next video sit right under Grab, not inside the settings.
+    expect(at('video-switch')).toBe(at('grab-btn') + 1);
+    const settingsPanel = document.getElementById('settings-panel')!;
+    expect(settingsPanel.contains(document.getElementById('change-video'))).toBe(false);
+    expect(settingsPanel.contains(document.getElementById('next-video'))).toBe(false);
     expect((document.getElementById('settings-panel') as HTMLDetailsElement).open).toBe(true);
     expect((document.getElementById('auto-panel') as HTMLDetailsElement).open).toBe(false);
   });
 
-  it('keeps Download with the gallery instead of pinned over the controls', () => {
+  it('keeps Delete and Download in the gallery instead of pinned over the controls', () => {
     setup();
-    const download = document.getElementById('download-zip')!;
     const gallery = document.getElementById('gallery-section')!;
-    expect(gallery.contains(download)).toBe(true);
-    // After the delete/clear row, at the end of the gallery.
-    const actions = gallery.querySelector('.gallery-actions')!;
-    expect(actions.compareDocumentPosition(download) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const bar = document.getElementById('gallery-bar')!;
+    // The bar is held at the bottom of the screen only while the gallery is
+    // on it (sticky inside the section), so it can never cover Grab or Extract.
+    expect(bar.parentElement).toBe(gallery);
+    expect(bar.contains(document.getElementById('download-zip'))).toBe(true);
+    expect(bar.contains(document.getElementById('delete-selected'))).toBe(true);
+    expect(bar.contains(document.getElementById('clear-all'))).toBe(false);
+    // The select buttons come before the frames, the bar after them.
+    const list = document.getElementById('gallery')!;
+    const selectRow = document.getElementById('select-all')!.parentElement!;
+    expect(selectRow.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(list.compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(document.getElementById('dock')).toBeNull();
   });
 });
@@ -795,6 +808,32 @@ describe('undo, saved marks and going to a frame', () => {
     await h.app.whenIdle();
     expect(h.app.store.unsavedCount).toBe(0);
     expect(h.el<HTMLButtonElement>('select-unsaved').disabled).toBe(true);
+  });
+
+  it('selects just the saved frames, and takes that selection off again', async () => {
+    const h = await framesWith(3);
+    expect(h.el<HTMLButtonElement>('select-saved').disabled).toBe(true);
+    h.el('gallery').querySelector<HTMLElement>('.tile')!.click();
+    h.click('download-zip');
+    await h.app.whenIdle();
+    h.app.store.clearSelection();
+    expect(h.el<HTMLButtonElement>('select-saved').disabled).toBe(false);
+
+    h.click('select-saved');
+    const selected = (): boolean[] => h.app.store.all.map((frame) => h.app.store.isSelected(frame.id));
+    expect(selected()).toEqual([true, false, false]);
+    expect(h.el('select-saved').textContent).toBe('Deselect saved');
+    expect(h.el('select-unsaved').textContent).toBe('Select unsaved');
+    h.click('select-saved');
+    expect(selected()).toEqual([false, false, false]);
+    expect(h.el('select-saved').textContent).toBe('Select saved');
+
+    h.click('select-unsaved');
+    expect(selected()).toEqual([false, true, true]);
+    expect(h.el('select-unsaved').textContent).toBe('Deselect unsaved');
+    h.click('select-unsaved');
+    expect(selected()).toEqual([false, false, false]);
+    expect(h.el('select-unsaved').textContent).toBe('Select unsaved');
   });
 
   it('marks frames saved only when the share sheet shares them', async () => {
@@ -2249,12 +2288,31 @@ describe('gallery', () => {
     expect(h.app.store.selectedCount).toBe(0);
   });
 
-  it('toggles select-all', async () => {
+  it('toggles select-all, and says so on the button', async () => {
     const h = await withFrames(3);
+    expect(h.el('select-all').textContent).toBe('Select all');
     h.click('select-all');
     expect(h.app.store.selectedCount).toBe(3);
+    expect(h.el('select-all').textContent).toBe('Deselect all');
     h.click('select-all');
     expect(h.app.store.selectedCount).toBe(0);
+    expect(h.el('select-all').textContent).toBe('Select all');
+    // Some but not all selected: it selects the rest.
+    h.el('gallery').querySelector<HTMLElement>('.tile')!.click();
+    expect(h.el('select-all').textContent).toBe('Select all');
+    h.click('select-all');
+    expect(h.app.store.selectedCount).toBe(3);
+  });
+
+  it('offers to deselect from the bar beside Delete while anything is selected', async () => {
+    const h = await withFrames(3);
+    expect(h.el('clear-selection').hidden).toBe(true);
+    h.el('gallery').querySelectorAll<HTMLElement>('.tile')[1]!.click();
+    expect(h.el('clear-selection').hidden).toBe(false);
+    expect(h.el('delete-selected').textContent).toBe('Delete');
+    h.click('clear-selection');
+    expect(h.app.store.selectedCount).toBe(0);
+    expect(h.el('clear-selection').hidden).toBe(true);
   });
 
   it('deletes the selection, and releases its URLs once it can no longer be undone', async () => {
@@ -2281,14 +2339,15 @@ describe('gallery', () => {
 
   it('clears everything on a confirming second tap and hides the gallery again', async () => {
     const h = await withFrames(2);
+    expect(h.el('clear-all').textContent).toBe('Delete all frames');
     h.click('clear-all');
     expect(h.app.store.count).toBe(2);
-    expect(h.el('clear-all').textContent).toBe('Tap again to clear 2');
+    expect(h.el('clear-all').textContent).toBe('Tap again to delete all 2');
 
     h.click('clear-all');
     expect(h.app.store.count).toBe(0);
     expect(h.el('gallery-section').hidden).toBe(true);
-    expect(h.el('clear-all').textContent).toBe('Clear all');
+    expect(h.el('clear-all').textContent).toBe('Delete all frames');
   });
 
   it('clears a single frame without asking', async () => {
@@ -2308,17 +2367,17 @@ describe('gallery', () => {
     }
     h.click('clear-all');
     timers.advance(4000);
-    expect(h.el('clear-all').textContent).toBe('Clear all');
+    expect(h.el('clear-all').textContent).toBe('Delete all frames');
     h.click('clear-all');
     expect(h.app.store.count).toBe(2);
-    expect(h.el('clear-all').textContent).toBe('Tap again to clear 2');
+    expect(h.el('clear-all').textContent).toBe('Tap again to delete all 2');
   });
 
   it('withdraws the offer to clear when the gallery changes', async () => {
     const h = await withFrames(3);
     h.click('clear-all');
     h.el('gallery').querySelector<HTMLElement>('.tile')!.click();
-    expect(h.el('clear-all').textContent).toBe('Clear all');
+    expect(h.el('clear-all').textContent).toBe('Delete all frames');
     h.click('clear-all');
     expect(h.app.store.count).toBe(3);
   });
@@ -2355,6 +2414,129 @@ describe('gallery', () => {
     const h = await withFrames(2);
     const times = [...h.el('gallery').querySelectorAll('.tile__time')].map((n) => n.textContent);
     expect(times).toEqual(['0:01.000', '0:02.000']);
+    // One video: no video names over the frames.
+    expect(h.el('gallery').querySelector('.gallery__group')).toBeNull();
+  });
+});
+
+describe('gallery with frames from several videos', () => {
+  /** Files whose modification time reads differently every time, as Safari can report it. */
+  function restlessFiles(names: readonly string[]): File[] {
+    let clock = 1_700_000_000_000;
+    return names.map((name) => {
+      const file = new File(['data'], name, { type: 'video/mp4' });
+      Object.defineProperty(file, 'lastModified', { get: () => (clock += 1) });
+      return file;
+    });
+  }
+
+  async function pick(h: Harness, files: readonly File[]): Promise<void> {
+    const input = h.el<HTMLInputElement>('file-input');
+    setFiles(input, [...files]);
+    input.dispatchEvent(new Event('change'));
+    await h.metadataArrives();
+  }
+
+  async function grabAt(h: Harness, seconds: number): Promise<void> {
+    h.el<HTMLVideoElement>('video').currentTime = seconds;
+    h.click('grab-btn');
+    await h.app.whenIdle();
+  }
+
+  async function nextVideo(h: Harness): Promise<void> {
+    h.click('next-video');
+    await h.metadataArrives();
+  }
+
+  /** What the gallery shows, top to bottom: video names and tile times. */
+  function shown(h: Harness): string[] {
+    return [...h.el('gallery').children].map((item) =>
+      item.classList.contains('gallery__group')
+        ? `${item.querySelector('.gallery__group-name')!.textContent} (${item.querySelector('.gallery__group-count')!.textContent})`
+        : item.querySelector('.tile__time')!.textContent!,
+    );
+  }
+
+  it('keeps one video\'s frames together when its modification time changes on every read', async () => {
+    const h = setup({ duration: 10 });
+    await pick(h, restlessFiles(['Beach.mov', 'Dog.mp4', 'Cat.mp4']));
+    await grabAt(h, 5.5);
+    await nextVideo(h);
+    await grabAt(h, 2.5);
+    await nextVideo(h);
+    await nextVideo(h); // round to Beach again
+    await grabAt(h, 1.5);
+    expect(shown(h)).toEqual(['Beach (2 frames)', '0:01.500', '0:05.500', 'Dog (1 frame)', '0:02.500']);
+    // Still the same video, so a frame already grabbed from it is recognised.
+    await grabAt(h, 5.5);
+    expect(h.app.store.count).toBe(3);
+    expect(h.el('toast').textContent).toMatch(/^Already grabbed/);
+  });
+
+  it('shows the videos in the order they were picked, whichever was grabbed from first', async () => {
+    const h = setup({ duration: 10 });
+    await h.loadVideos(['Beach.mov', 'Dog.mp4']);
+    await nextVideo(h);
+    await grabAt(h, 3.5);
+    await nextVideo(h);
+    await grabAt(h, 7.5);
+    expect(shown(h)).toEqual(['Beach (1 frame)', '0:07.500', 'Dog (1 frame)', '0:03.500']);
+    // A later pick goes after them.
+    await h.loadVideos(['Bird.mov']);
+    await grabAt(h, 0.5);
+    expect(shown(h).filter((item) => item.includes('('))).toEqual(['Beach (1 frame)', 'Dog (1 frame)', 'Bird (1 frame)']);
+  });
+
+  it('sorts sharpest first within each video, never mixing videos', async () => {
+    const h = setup({ duration: 10 });
+    await h.loadVideos(['Beach.mov', 'Dog.mp4']);
+    const frame = (id: string, videoKey: string, source: string, time: number, sharpness: number | null): Frame => ({
+      id,
+      time,
+      frameTime: time,
+      frameIndex: 0,
+      frameCount: 1,
+      blob: new Blob(['x']),
+      url: `blob:${id}`,
+      width: 10,
+      height: 10,
+      ext: 'jpg',
+      videoKey,
+      source,
+      signature: 'sig',
+      sharpness,
+    });
+    // The picked files hold 4 bytes each: their keys are size and name.
+    const beach = '4:Beach.mov';
+    h.app.store.addMany([
+      frame('a', beach, 'Beach', 1, 20),
+      frame('b', beach, 'Beach', 2, 90),
+      frame('c', '4:Dog.mp4', 'Dog', 1, 95),
+      frame('d', '4:Dog.mp4', 'Dog', 2, null),
+      frame('e', '4:Dog.mp4', 'Dog', 3, 50),
+    ]);
+    expect(shown(h)).toEqual(['Beach (2 frames)', '0:01.000', '0:02.000', 'Dog (3 frames)', '0:01.000', '0:02.000', '0:03.000']);
+    h.click('sort-sharp');
+    expect(shown(h)).toEqual(['Beach (2 frames)', '0:02.000', '0:01.000', 'Dog (3 frames)', '0:01.000', '0:03.000', '0:02.000']);
+  });
+
+  it('keeps the video names in place when a frame is selected, and drops one when its video is emptied', async () => {
+    const h = setup({ duration: 10 });
+    await h.loadVideos(['Beach.mov', 'Dog.mp4']);
+    await grabAt(h, 1.5);
+    await nextVideo(h);
+    await grabAt(h, 2.5);
+    const before = [...h.el('gallery').children];
+    h.el('gallery').querySelector<HTMLElement>('.tile')!.click();
+    const after = [...h.el('gallery').children];
+    expect(after).toHaveLength(before.length);
+    after.forEach((item, index) => expect(item).toBe(before[index]));
+
+    h.click('delete-selected');
+    // One video left: no names at all.
+    expect(shown(h)).toEqual(['0:02.500']);
+    h.click('undo-btn');
+    expect(shown(h)).toEqual(['Beach (1 frame)', '0:01.500', 'Dog (1 frame)', '0:02.500']);
   });
 });
 
