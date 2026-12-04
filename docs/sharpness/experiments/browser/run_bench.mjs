@@ -7,10 +7,11 @@
  * throwaway local server, and runs each mode at each analysis size. Uses the
  * Chromium that ships with Playwright.
  */
+import { Buffer } from 'node:buffer';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { dirname, extname, join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
 
@@ -31,30 +32,32 @@ const bundle = await esbuild.build({
 const js = bundle.outputFiles[0].text;
 const html = '<!doctype html><meta charset="utf-8"><body><script type="module" src="/bench.js"></script>';
 
-const server = createServer(async (req, res) => {
-  const url = new URL(req.url, 'http://x');
-  if (url.pathname === '/') return res.end(html);
-  if (url.pathname === '/bench.js') {
-    res.setHeader('Content-Type', 'text/javascript');
-    return res.end(js);
-  }
-  try {
-    const data = await readFile(join(clipsDir, url.pathname.slice(1)));
-    const range = req.headers.range?.match(/bytes=(\d+)-(\d*)/);
-    res.setHeader('Content-Type', extname(url.pathname) === '.mp4' ? 'video/mp4' : 'application/octet-stream');
-    res.setHeader('Accept-Ranges', 'bytes');
-    if (range) {
-      const start = Number(range[1]);
-      const end = range[2] ? Number(range[2]) : data.length - 1;
-      res.statusCode = 206;
-      res.setHeader('Content-Range', `bytes ${start}-${end}/${data.length}`);
-      return res.end(data.subarray(start, end + 1));
-    }
-    return res.end(data);
-  } catch {
+// Everything served is loaded before the server starts, so a request can
+// only ever name one of these entries, never a path on disk.
+const files = new Map([
+  ['/', { type: 'text/html', data: Buffer.from(html) }],
+  ['/bench.js', { type: 'text/javascript', data: Buffer.from(js) }],
+]);
+for (const clip of clips) files.set(`/${clip}`, { type: 'video/mp4', data: await readFile(join(clipsDir, clip)) });
+
+const server = createServer((req, res) => {
+  const entry = files.get(new URL(req.url, 'http://x').pathname);
+  if (!entry) {
     res.statusCode = 404;
     return res.end();
   }
+  const { type, data } = entry;
+  res.setHeader('Content-Type', type);
+  res.setHeader('Accept-Ranges', 'bytes');
+  const range = req.headers.range?.match(/bytes=(\d+)-(\d*)/);
+  if (range) {
+    const start = Number(range[1]);
+    const end = range[2] ? Number(range[2]) : data.length - 1;
+    res.statusCode = 206;
+    res.setHeader('Content-Range', `bytes ${start}-${end}/${data.length}`);
+    return res.end(data.subarray(start, end + 1));
+  }
+  return res.end(data);
 });
 await new Promise((r) => server.listen(0, r));
 const base = `http://127.0.0.1:${server.address().port}`;

@@ -1,4 +1,4 @@
-"""Merge neighbouring frames into one still sharper than any of them.
+"""Does merging neighbouring frames give a sharper still than the best single frame?
 
     python3 -I fba.py DATA_DIR [CACHE.json] > results/merge.md
 

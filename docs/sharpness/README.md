@@ -28,8 +28,9 @@ a sharp twin (BSD, Zhong et al. 2020):
   whole clip the score tracks content as much as blur (rank correlation
   0.56 on average, −0.11 in a fast pan).
 - **It can run smaller.** Scored at 320 px instead of 640, it loses almost
-  nothing on BSD (78% vs 79%). Real 720p footage carries finer blur: there,
-  512 px alone keeps 72% of the 1024 px pick's gain (320 px: 59%), and a
+  nothing on BSD (78% vs 79%). On real 720p hand-held clips (no ground
+  truth there, and mostly fast pans) small sizes agree less with a 1024 px
+  score: 512 px alone keeps 72% of the 1024 px pick's gain, 320 px 59%, and a
   shortlist of three at 512 confirmed at 1024 keeps 89%. So scans run at
   512 px and final picks are confirmed at 1024.
 - **Frames can reach it four to six times faster.** Today a frame is

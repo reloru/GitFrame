@@ -241,9 +241,11 @@ withdrawn; BSD answers "is there a sharper frame nearby", and on BSD:
 What the clips are good for is resolution. On them, small analysis sizes
 agree less with a 1024 px score than on BSD (with the 1024 score as truth,
 512 px removes 72% of a random pick's shortfall, 320 px 59%; on BSD, half
-size removes 83% against the full-size score). Real 720p footage carries
-blur at finer scales than BSD's 640×480. A two-stage pick closes most of
-the gap:
+size removes 83% against the full-size score). Why isn't settled: these
+clips have no ground truth, and in their fast pans the content shifts under
+the score, which a larger size may simply track differently. Either way, a
+large size is the safer judge on footage like this, and a two-stage pick
+closes most of the gap:
 
 | shortlist 3 of 15 at | then confirm at full size | result |
 |---|---|---|

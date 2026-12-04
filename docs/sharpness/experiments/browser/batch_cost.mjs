@@ -9,11 +9,11 @@
  * size: load CLIP, Every frame, Extract, read "ms per frame" from the
  * last-run line. Runs alternate between the builds, as PR #39's timing did.
  */
-import { cp, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { dirname, extname, join, resolve } from 'node:path';
+import { dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -49,19 +49,26 @@ const noScore = (src) =>
 
 const builds = { today: await buildVariant('today'), 'no score': await buildVariant('noscore', noScore) };
 
-function serve(root) {
+// The built client is loaded before the server starts, so a request can only
+// ever name one of these entries, never a path on disk.
+async function serve(root) {
   const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
-  const server = createServer(async (req, res) => {
-    const pathname = new URL(req.url, 'http://x').pathname;
-    const file = pathname === '/' ? 'index.html' : pathname.slice(1);
-    try {
-      const data = await readFile(join(root, file));
-      res.setHeader('Content-Type', types[extname(file)] ?? 'application/octet-stream');
-      res.end(data);
-    } catch {
+  const files = new Map();
+  for (const entry of await readdir(root, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const full = join(entry.parentPath, entry.name);
+    const path = `/${relative(root, full).split(sep).join('/')}`;
+    files.set(path, { type: types[extname(full)] ?? 'application/octet-stream', data: await readFile(full) });
+  }
+  files.set('/', files.get('/index.html'));
+  const server = createServer((req, res) => {
+    const entry = files.get(new URL(req.url, 'http://x').pathname);
+    if (!entry) {
       res.statusCode = 404;
-      res.end();
+      return res.end();
     }
+    res.setHeader('Content-Type', entry.type);
+    return res.end(entry.data);
   });
   return new Promise((r) => server.listen(0, () => r(server)));
 }
