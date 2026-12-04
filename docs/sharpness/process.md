@@ -336,3 +336,20 @@ of 100 frames of 1080p at phone size in headless Chromium, alternating:
 
 The score is 42% of a batch run's time. Any concept that grades from a scan
 instead of at capture gets that back.
+
+## 17. Merging frames: the rule, set before the result
+
+The first full tremor run (section 18) showed merging onto the frame you
+stopped on (SSIM 0.903) losing to simply moving to the sharpest of the 7
+frames (0.958), with a worst case of −0.083. Merging only earns a place if it
+improves on concept 1, so the second run merges onto the sharpest frame. This
+rule was written before that run's results were read. Concept 6 stays only if
+merging onto the sharpest frame:
+
+- beats the sharpest frame alone by at least 0.01 SSIM on average (the
+  ground truth's noise floor), in both the lossless and the H.264 tremor runs;
+- wins in at least 80% of cases;
+- has a worst case no worse than −0.01;
+- is not worse than the sharpest frame on BSD's real camera motion.
+
+Failing any one drops it from the concepts.
