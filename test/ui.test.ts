@@ -879,7 +879,7 @@ describe('colour', () => {
     expect(h.el('colour-field').hidden).toBe(true);
   });
 
-  it('offers wide colour where supported, and counts it as different output from standard', async () => {
+  it('offers wide colour where supported, without making a second copy of a frame', async () => {
     mountMarkup(document);
     const canvas = new FakeCanvas({ wideColour: true });
     const video = document.getElementById('video') as HTMLVideoElement;
@@ -914,8 +914,9 @@ describe('colour', () => {
     canvas.colourSpaces.length = 0;
     document.getElementById('grab-btn')!.click();
     await app.whenIdle();
-    // Same frame, different file: it warns as a settings duplicate rather than grabbing.
-    expect(document.getElementById('toast')!.textContent).toBe('Already grabbed — click again to grab');
+    // The same frame at other settings is still the same frame: it moves on rather than grab again.
+    expect(document.getElementById('toast')!.textContent).toBe('Already grabbed — on to frame 2');
+    expect(app.store.count).toBe(1);
     expect(canvas.colourSpaces).toEqual([]);
     app.destroy();
   });
@@ -1530,7 +1531,7 @@ describe('duplicates are the same frame, wherever the playhead sits in it', () =
     scrub.dispatchEvent(new Event('change'));
   }
 
-  it('warns about a scrubbed grab of a frame already grabbed by stepping', async () => {
+  it('knows a scrubbed playhead is on a frame already grabbed by stepping', async () => {
     const h = setup({ duration: 10, timers: new ManualTimers() });
     await h.loadVideo();
     stepSecond(h); // the middle of frame 30
@@ -1540,7 +1541,7 @@ describe('duplicates are the same frame, wherever the playhead sits in it', () =
     h.click('grab-btn');
     await h.app.whenIdle();
     expect(h.app.store.count).toBe(1);
-    expect(h.el('toast').textContent).toBe('Already grabbed — click again to grab');
+    expect(h.el('toast').textContent).toBe('Already grabbed — on to frame 32');
   });
 
   it('leaves out of a batch the frames grabbed by hand from a scrubbed playhead', async () => {
@@ -1803,139 +1804,120 @@ describe('grabbing a single frame', () => {
   });
 });
 
-describe('grabbing a duplicate frame', () => {
-  let timers: ManualTimers;
+describe('grabbing a frame already in the gallery', () => {
   let h: Harness;
-
-  /** Long enough that a second tap reads as deliberate, well inside the window. */
-  const DELIBERATE_PAUSE_MS = 600;
-
   beforeEach(async () => {
-    timers = new ManualTimers();
-    h = setup({ duration: 10, timers });
+    h = setup({ duration: 10 });
     await h.loadVideo();
-    stepSecond(h);
-    h.click('grab-btn');
-    await h.app.whenIdle();
   });
 
-  it('warns rather than grabbing the same frame twice', async () => {
+  const video = (): HTMLVideoElement => h.el<HTMLVideoElement>('video');
+
+  it('grabs a new frame, then moves on to the next frame on the next tap', async () => {
     h.click('grab-btn');
     await h.app.whenIdle();
-
     expect(h.app.store.count).toBe(1);
-    expect(h.el('toast').textContent).toBe('Already grabbed — click again to grab');
-  });
+    expect(h.el('toast').textContent).toBe('Grabbed 0:00.000');
 
-  it('keeps the copy when the warning is confirmed with a second tap', async () => {
     h.click('grab-btn');
     await h.app.whenIdle();
-    timers.advance(DELIBERATE_PAUSE_MS);
-    h.click('grab-btn');
-    await h.app.whenIdle();
-
-    expect(h.app.store.count).toBe(2);
-    expect(h.el('toast').textContent).toBe('Grabbed 0:01.000');
-  });
-
-  it('ignores the trailing tap of a stray double-tap', async () => {
-    h.click('grab-btn');
-    await h.app.whenIdle();
-    // No time passes: this is the same accident that produced the warning.
-    h.click('grab-btn');
-    await h.app.whenIdle();
-
     expect(h.app.store.count).toBe(1);
-    expect(h.el('toast').textContent).toBe('Already grabbed — click again to grab');
+    expect(video().currentTime).toBeCloseTo(1.5 / 30, 9);
+    expect(h.el('frame-count').textContent).toBe('frame 2 / 300');
+    expect(h.el('toast').textContent).toBe('Already grabbed — on to frame 2');
 
-    // The offer is still standing for a tap the user actually meant.
-    timers.advance(DELIBERATE_PAUSE_MS);
     h.click('grab-btn');
     await h.app.whenIdle();
     expect(h.app.store.count).toBe(2);
+    expect(h.el('toast').textContent).toBe('Grabbed 0:00.033');
   });
 
-  it('warns again once the confirm window has lapsed', async () => {
+  it('never makes a second copy, however fast the taps come', async () => {
+    for (let i = 0; i < 6; i += 1) h.click('grab-btn');
+    await h.app.whenIdle();
+    // Grab, move, grab, move, grab, move: three frames, each once.
+    expect(h.app.store.all.map((frame) => frame.frameIndex)).toEqual([0, 1, 2]);
+    expect(h.el('frame-count').textContent).toBe('frame 4 / 300');
+  });
+
+  it('goes back to the first frame from a last frame already grabbed', async () => {
+    const scrub = h.el<HTMLInputElement>('scrub');
+    scrub.value = '9.99';
+    scrub.dispatchEvent(new Event('input'));
+    scrub.dispatchEvent(new Event('change'));
     h.click('grab-btn');
     await h.app.whenIdle();
-    timers.advance(5000);
-
     h.click('grab-btn');
     await h.app.whenIdle();
-
+    expect(video().currentTime).toBeCloseTo(0.5 / 30, 9);
+    expect(h.el('frame-count').textContent).toBe('frame 1 / 300');
+    expect(h.el('toast').textContent).toBe('Already grabbed — back to frame 1');
     expect(h.app.store.count).toBe(1);
-    expect(h.el('toast').textContent).toBe('Already grabbed — click again to grab');
   });
 
-  it('shows the warning for as long as the confirm window stays open', async () => {
+  it('counts a frame grabbed at other output settings as grabbed', async () => {
     h.click('grab-btn');
     await h.app.whenIdle();
-    // Past an ordinary toast, but still inside the window it explains.
-    timers.advance(3000);
-    expect(h.el('toast').hidden).toBe(false);
-
+    const formats = h.el('format-group').querySelectorAll('button');
+    (formats[0] as HTMLButtonElement).click(); // PNG
     h.click('grab-btn');
     await h.app.whenIdle();
-    expect(h.app.store.count).toBe(2);
-  });
-
-  it('does not let a confirm carry over to a different frame', async () => {
-    h.click('grab-btn'); // warns about 0:01.000
-    await h.app.whenIdle();
-    timers.advance(DELIBERATE_PAUSE_MS);
-
-    stepSecond(h); // now at 0:02.000, a frame of its own
-    h.click('grab-btn');
-    await h.app.whenIdle();
-    expect(h.el('toast').textContent).toBe('Grabbed 0:02.000');
-
-    // That grab must not have left 0:01.000 armed.
-    stepSecond(h, -1);
-    h.click('grab-btn');
-    await h.app.whenIdle();
-
-    expect(h.app.store.count).toBe(2);
-    expect(h.el('toast').textContent).toBe('Already grabbed — click again to grab');
-  });
-
-  it('warns the same way when only the settings differ', async () => {
-    const sizes = h.el('size-group').querySelectorAll('button');
-    (sizes[sizes.length - 1] as HTMLButtonElement).click(); // 720
-
-    h.click('grab-btn');
-    await h.app.whenIdle();
-
     expect(h.app.store.count).toBe(1);
-    expect(h.el('toast').textContent).toBe('Already grabbed — click again to grab');
-
-    timers.advance(DELIBERATE_PAUSE_MS);
-    h.click('grab-btn');
-    await h.app.whenIdle();
-    expect(h.app.store.count).toBe(2);
+    expect(h.el('frame-count').textContent).toBe('frame 2 / 300');
   });
 
-  it('treats the same timestamp in a different video as a new frame', async () => {
-    // The playhead stays where it was, so this is the same timestamp again.
+  it('treats the same moment in a different video as a new frame', async () => {
+    h.click('grab-btn');
+    await h.app.whenIdle();
     await h.loadVideo('Another Clip.mp4');
     h.click('grab-btn');
     await h.app.whenIdle();
-
     expect(h.app.store.count).toBe(2);
-    expect(h.el('toast').textContent).toBe('Grabbed 0:01.000');
   });
 
-  it('drops a pending confirm when a different video is loaded', async () => {
+  it('grabs a frame again once its copy has been deleted', async () => {
     h.click('grab-btn');
     await h.app.whenIdle();
-    timers.advance(DELIBERATE_PAUSE_MS);
-
-    await h.loadVideo('Another Clip.mp4');
+    h.click('clear-all');
     h.click('grab-btn');
     await h.app.whenIdle();
+    expect(h.app.store.count).toBe(1);
+    expect(h.el('toast').textContent).toBe('Grabbed 0:00.000');
+  });
 
-    // Grabbed on its own merits as a new video's frame, not as a confirmation.
-    expect(h.app.store.count).toBe(2);
-    expect(h.app.store.all[1]!.videoKey).not.toBe(h.app.store.all[0]!.videoKey);
+  it('moves on from a grabbed frame even when the gallery is full', async () => {
+    h.click('grab-btn');
+    await h.app.whenIdle();
+    // Fill the rest of the gallery with copies taken out of the store's view.
+    const filler = h.app.store.all[0]!;
+    for (let i = 1; i < 500; i += 1) {
+      h.app.store.add({ ...filler, id: h.app.store.nextId(), frameTime: 5 + i * 0.01, time: 5 + i * 0.01 });
+    }
+    expect(h.app.store.isFull).toBe(true);
+    h.click('grab-btn');
+    await h.app.whenIdle();
+    expect(h.el('frame-count').textContent).toBe('frame 2 / 300');
+    h.click('grab-btn');
+    await h.app.whenIdle();
+    expect(h.el('toast').textContent).toBe('Frame limit reached (500). Export or clear first.');
+  });
+
+  it('waits for a seek to land before grabbing, so it draws the frame it names', async () => {
+    // Seeks that land only when the test says so.
+    h = setup({ duration: 10, stall: true });
+    await h.loadVideo();
+    let seeking = false;
+    Object.defineProperty(video(), 'seeking', { configurable: true, get: () => seeking });
+    h.click('fwd-frame');
+    seeking = true;
+    h.click('grab-btn');
+    await tick();
+    expect(h.app.store.count).toBe(0);
+    seeking = false;
+    video().dispatchEvent(new Event('seeked'));
+    await h.app.whenIdle();
+    expect(h.app.store.count).toBe(1);
+    expect(h.app.store.all[0]!.frameIndex).toBe(1);
   });
 });
 
@@ -2211,7 +2193,7 @@ describe('batch extraction', () => {
     expect(h.el('progress-overlay').hidden).toBe(true);
   });
 
-  it('re-extracts the same times when the output settings change', async () => {
+  it('leaves out frames already grabbed at other output settings too', async () => {
     const h = setup({ duration: 10 });
     await h.loadVideo();
     h.click('interval-plus');
@@ -2223,8 +2205,8 @@ describe('batch extraction', () => {
     h.click('auto-btn');
     await h.app.whenIdle();
 
-    expect(h.app.store.count).toBe(10);
-    expect(h.el('toast').textContent).toBe('Extracted 5 frames in 0.0 s');
+    expect(h.app.store.count).toBe(5);
+    expect(h.el('toast').textContent).toBe('All 5 frames are already grabbed');
   });
 });
 

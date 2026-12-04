@@ -43,7 +43,10 @@ Worker.
   `requestVideoFrameCallback` time matches the trimmed layout exactly and the
   file's doesn't. Any other reported time is no evidence: never fall back to
   the grid on a mismatch (on iPhone that replaced correct times with wrong ones).
-- Duplicates are the same frame (`frameTime`), not the same playhead.
+- Duplicates are the same frame (`frameTime`), not the same playhead, at any
+  output settings. The gallery never holds two copies of a frame: Grab on a
+  grabbed frame moves to the next frame (last → first), batch runs skip them.
+  Grab waits for a seek in progress to land first (`pictureSettled`).
 - A range's end includes the frame on show at it, unless the end sits exactly
   on a frame boundary (`framesInRange`, `indexBefore`).
 - What the user reads is a frame's start time (`frameTimeAt`, `Frame.frameTime`):

@@ -61,8 +61,9 @@ The mobile requirements drove most of the design:
   one's frame number
 - Grab the current frame, or batch-extract every N seconds, N frames total, or
   every frame in a range
-- Duplicate grabs are flagged before they land: a frame already in the gallery
-  warns instead of capturing, and a second tap within the window keeps it anyway
+- No duplicates: Grab on a frame already in the gallery (at any output
+  settings) moves on to the next frame instead, and from the last frame back
+  to the first; batch runs leave out frames already grabbed
 - PNG, JPG, or WebP output with a quality slider and longest-edge downscaling
 - Standard or wide (Display P3) colour, where the browser supports it: wide
   keeps more of the colour phone videos record, and the saved file carries a
