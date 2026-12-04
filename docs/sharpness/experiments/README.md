@@ -35,10 +35,10 @@ from the repo root.
 | `bsd_analyse.py OUT.csv` | window picks, sizes, shortlist, score gaps | [bsd_metric_validation.md](results/bsd_metric_validation.md) |
 | `bsd_aligned.py DATA` | score only the region a window shares | [bsd_aligned.md](results/bsd_aligned.md) |
 | `bsd_codec.py DATA WORK` | phone-style compression; frame sizes as a hint | [bsd_codec.md](results/bsd_codec.md) |
-| `synth_subject.py DATA` | moving subject, tracking pan, soft background | [subject.md](results/subject.md) |
+| `synth_subject.py DATA` | moving subject, tracking pan, soft background (200 trials per case) | [subject.md](results/subject.md) |
 | `synth_blurtype.py DATA` | shake or focus | [blur_type.md](results/blur_type.md) |
 | `rbv_analyse.py DATA OUT_DIR` | real hand-held clips | [handheld.md](results/handheld.md) |
-| `fba.py DATA` | merging neighbouring frames | [merge.md](results/merge.md), ~40 min |
+| `fba.py DATA [CACHE.json]` | merging neighbouring frames; the cache keeps the results if printing fails | [merge.md](results/merge.md), ~15 min |
 | `peaking.py DATA OUT.jpg` | focus peaking picture | [peaking.jpg](results/peaking.jpg) |
 | `browser/run_bench.mjs CLIPS clip…` | seek vs hidden video vs WebCodecs, in Chromium | [decode_bench.md](results/decode_bench.md) |
 | `browser/batch_cost.mjs CLIP RUNS` | a real batch run with and without the capture-time score | [decode_bench.md](results/decode_bench.md) |

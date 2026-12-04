@@ -123,6 +123,7 @@ npm run build      # bundles the client into dist/client
 | `src/index.html`  | The markup the controller binds to                        |
 | `worker/`         | Cloudflare Worker that serves the built client            |
 | `test/`           | Unit tests plus jsdom tests that mount the real markup    |
+| `docs/`           | Design notes, e.g. [the sharpness rethink](docs/sharpness/README.md) |
 
 The extraction engine takes every browser API through a narrow interface, so the
 whole pipeline is tested against a fake decoder rather than a real one. The jsdom
