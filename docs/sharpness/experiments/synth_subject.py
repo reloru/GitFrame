@@ -28,7 +28,7 @@ import metrics as m
 
 RNG = np.random.default_rng(7)
 FRAMES = 15
-TRIALS = 40
+TRIALS = 200
 H, W = 240, 320  # analysis size: 320 px holds up on BSD (bsd_analyse.py)
 
 
@@ -119,7 +119,7 @@ def make_window(case, backgrounds):
     return frames, np.array(subject_blur), tap
 
 
-def tap_score(f, tap, half=60):
+def tap_score(f, tap, half):
     y, x = tap
     return m.crete(f[max(0, y - half):y + half, max(0, x - half):x + half])
 
@@ -132,7 +132,8 @@ def main(data):
         'sharpest 10% of 64 px tiles': lambda fr, tap: [m.crete_local(f, 64, 0.1) for f in fr],
         'best 3 tiles (80 px)': lambda fr, tap: [tile_crete(f, 80, 3) for f in fr],
         'region fixed per window (4 best tile positions)': lambda fr, tap: list(best_tile_consensus(fr)),
-        'tap on the subject (120 px box)': lambda fr, tap: [tap_score(f, tap) for f in fr],
+        'tap on the subject, box half the short side (120 px)': lambda fr, tap: [tap_score(f, tap, 60) for f in fr],
+        'tap on the subject, box a third of the short side (80 px)': lambda fr, tap: [tap_score(f, tap, 40) for f in fr],
     }
     print('# When only part of the picture matters\n')
     print(f'Synthetic windows of {FRAMES} frames at {W}x{H}, {TRIALS} per case, real BSD textures. Produced by `synth_subject.py`.')
@@ -141,8 +142,10 @@ def main(data):
     print('| method | A: moving subject, steady shot | B: tracking pan | C: soft background, shake |')
     print('|---|---|---|---|')
     results = {name: {} for name in methods}
+    per_case = {}
     for case in 'ABC':
         per = {name: ([], []) for name in methods}
+        per_case[case] = per
         for _ in range(TRIALS):
             frames, blur, tap = make_window(case, backgrounds)
             for name, fn in methods.items():
@@ -154,6 +157,27 @@ def main(data):
             results[name][case] = 1 - np.mean(per[name][0]) / np.mean(per[name][1])
     for name in methods:
         print(f'| {name} | ' + ' | '.join(f'{results[name][c]:.0%}' for c in 'ABC') + ' |')
+    print()
+    print('Gap between a tap and the whole frame, with a 95% bootstrap interval over trials:\n')
+    print('| tap box | A | B | C |')
+    print('|---|---|---|---|')
+    boot = np.random.default_rng(1)
+    whole = 'whole frame (today)'
+    for name in methods:
+        if not name.startswith('tap'):
+            continue
+        cells = []
+        for case in 'ABC':
+            ex_t, base = map(np.array, per_case[case][name])
+            ex_w = np.array(per_case[case][whole][0])
+            diffs = []
+            for _ in range(2000):
+                i = boot.integers(0, len(base), len(base))
+                diffs.append((1 - ex_t[i].mean() / base[i].mean()) - (1 - ex_w[i].mean() / base[i].mean()))
+            lo, hi = np.percentile(diffs, [2.5, 97.5])
+            gap = results[name][case] - results[whole][case]
+            cells.append(f'{gap:+.0%} ({lo:+.0%} to {hi:+.0%})')
+        print(f'| {name.split(", ")[1]} | ' + ' | '.join(cells) + ' |')
 
 
 if __name__ == '__main__':

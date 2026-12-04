@@ -130,8 +130,8 @@ in the background.
 (10th to 90th percentile mapped to the lane's height), never as a number,
 because absolute scores don't compare across scenes. Ticks are local maxima
 over ±3 frames that stand at least 5 points above the lowest frame around
-them (5 points between frames up to 3 apart means really sharper 92% of the
-time on BSD).
+them (on BSD, scored at 320 px as the lane is, a 5-point gap between frames
+up to 3 apart means the higher one is truly sharper 88% of the time).
 
 **Decoder, memory, cost.** WebCodecs in a dedicated Web Worker: the worker
 demuxes, decodes, draws each `VideoFrame` small on an `OffscreenCanvas` (2D
@@ -231,8 +231,10 @@ star is recomputed whenever a frame joins or leaves it. No frame has a
 score of its own anyone sees.
 
 **Method.** A neighbour counts as "clearly sharper" at a gap of at least 5
-points at 1024 px: on BSD, between frames up to 3 apart, the higher one is
-truly sharper 92% of the time at that gap (75% at any gap). Groups join
+points: on BSD, scored at its native 640 px, between frames up to 3 apart,
+the higher one is truly sharper 92% of the time at that gap (75% at any
+gap). The app would score at 1024 px on phone footage, where the same
+threshold needs re-tuning on a phone. Groups join
 frames at most half a second apart whose 64 px thumbnails correlate above
 0.9 (where the real clips' frames looked like the same picture; a value to
 tune on a phone); within a group the window test applies directly (77%).
@@ -284,7 +286,8 @@ Peaking marks edges that are steep for their own contrast (slope over the
 9 px local range above a fixed 0.25, i.e. crisper than about 4 px at 512 px
 wide), so a soft frame lights up less than a sharp one instead of the same
 share of every frame ([picture](experiments/results/peaking.jpg): 4.0% vs
-10.7% of pixels on two neighbouring frames). About 11 ms at 512×288 in plain
+10.7% of pixels on two neighbouring frames of a Real-Blurred-Videos clip,
+MIT licence). About 11 ms at 512×288 in plain
 JavaScript.
 
 **Decoder, memory, cost.** None of its own: a smaller region is cheaper to
@@ -384,5 +387,7 @@ is and 50 ms with the score taken out of `capture()`.
 | Subject vs whole frame | [subject.md](experiments/results/subject.md) |
 | Shake or focus | [blur_type.md](experiments/results/blur_type.md) |
 | Real hand-held clips | [handheld.md](experiments/results/handheld.md) |
-| Decode routes and their cost | [decode_bench.md](experiments/results/decode_bench.md) |
+| Decode routes and their cost; batch runs without the capture-time score; JavaScript costs | [decode_bench.md](experiments/results/decode_bench.md) |
+| What a lane looks like on real clips | [lanes.png](experiments/results/lanes.png) |
+| Focus peaking on two neighbouring frames | [peaking.jpg](experiments/results/peaking.jpg) |
 | Merging frames | [merge.md](experiments/results/merge.md) |

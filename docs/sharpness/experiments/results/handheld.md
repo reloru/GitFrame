@@ -48,4 +48,8 @@ Keep the best 3 of the 15 frames by the small score, then choose among them at 1
 
 ![Three clips as a sharpness lane would draw them](lanes.png)
 
+Scores of frames from Real-Blurred-Videos (Hugging Face dataset FrankZhou01/Real-Blurred-Videos), MIT licence.
+
 ![A frame (left) and a frame at most 3 away showing nearly the same picture (right), centre crops at full size](handheld_nearby.jpg)
+
+Frames from Real-Blurred-Videos (Hugging Face dataset FrankZhou01/Real-Blurred-Videos), MIT licence.

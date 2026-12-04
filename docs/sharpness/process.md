@@ -259,14 +259,16 @@ A gallery that suggests swapping a frame for a neighbour needs a threshold,
 or it will churn on noise. From the BSD scores (`bsd_analyse.py`), for
 frames up to 3 apart where one scores higher by at least the gap:
 
-| gap | higher one truly sharper |
-|---|---|
-| any | 75% |
-| 3 points | 87% |
-| 5 points | 92% |
-| 8 points | 96% |
+| gap | higher one truly sharper, scored at 640 px | at 320 px |
+|---|---|---|
+| any | 75% | 76% |
+| 3 points | 87% | 85% |
+| 5 points | 92% | 88% |
+| 8 points | 96% | 93% |
 
-Five points at 1024 px is the threshold the concepts use.
+Five points is the threshold the concepts use. It was measured at BSD's
+640 px; the lane scores at 320 px (88%), and a swap would be judged at
+1024 px on phone footage, where it needs re-tuning on a phone.
 
 ## 13. Focus peaking, so the user can see where it's sharp
 
@@ -275,7 +277,8 @@ are steep for their own contrast (slope over the 9 px local range). A fixed
 threshold on that ratio means "crisper than about 4 px at 512 px wide",
 whatever the contrast. A threshold relative to each frame would light up the
 same share of every frame and say nothing about focus. On two neighbouring
-frames of a real clip it marks 4.0% and 10.7% of pixels, and the picture
+frames of a real clip (Real-Blurred-Videos, MIT licence) it marks 4.0% and
+10.7% of pixels, and the picture
 shows which parts of the soft frame survived. A plain JavaScript version
 (`browser/js_costs.mjs`) takes about 11 ms at 512×288.
 

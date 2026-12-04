@@ -107,12 +107,12 @@ full-size scores per window instead of fifteen.
 Frames up to 3 apart (the same picture, near enough); when one scores higher by at least the gap,
 how often is it truly sharper? Sets the threshold for suggesting a swap.
 
-| score gap at least | pairs | higher one truly sharper | mean SSIM gained |
-|---|---|---|---|
-| 0 points | 3552 | 75% | +0.033 |
-| 1 points | 2685 | 80% | +0.043 |
-| 2 points | 2197 | 84% | +0.051 |
-| 3 points | 1796 | 87% | +0.059 |
-| 5 points | 1269 | 92% | +0.075 |
-| 8 points | 832 | 96% | +0.094 |
+| score gap at least | scored at 640 px: higher one truly sharper | pairs | scored at 320 px: higher one truly sharper | pairs |
+|---|---|---|---|---|
+| 0 points | 75% | 3552 | 76% | 3552 |
+| 1 points | 80% | 2685 | 80% | 2812 |
+| 2 points | 84% | 2197 | 82% | 2363 |
+| 3 points | 87% | 1796 | 85% | 1989 |
+| 5 points | 92% | 1269 | 88% | 1466 |
+| 8 points | 96% | 832 | 93% | 984 |
 

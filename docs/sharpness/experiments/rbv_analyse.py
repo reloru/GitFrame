@@ -143,8 +143,11 @@ def main(data, out_dir):
         label = name.replace('blur_video_', 'clip ')
         d.text((4, i * 80 + 3), f'{label}: sharpness of each of its 100 frames, relative to the clip', fill=(200, 200, 200))
     lanes.save(os.path.join(out_dir, 'lanes.png'))
+    credit = 'Real-Blurred-Videos (Hugging Face dataset FrankZhou01/Real-Blurred-Videos), MIT licence.'
     print('\n![Three clips as a sharpness lane would draw them](lanes.png)')
+    print(f'\nScores of frames from {credit}')
     print('\n![A frame (left) and a frame at most 3 away showing nearly the same picture (right), centre crops at full size](handheld_nearby.jpg)')
+    print(f'\nFrames from {credit}')
 
 
 if __name__ == '__main__':

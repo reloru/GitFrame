@@ -165,11 +165,12 @@ def main(path):
     print('## How big a gap means "really sharper"?\n')
     print('Frames up to 3 apart (the same picture, near enough); when one scores higher by at least the gap,')
     print('how often is it truly sharper? Sets the threshold for suggesting a swap.\n')
-    print('| score gap at least | pairs | higher one truly sharper | mean SSIM gained |')
-    print('|---|---|---|---|')
+    print('| score gap at least | scored at 640 px: higher one truly sharper | pairs | scored at 320 px: higher one truly sharper | pairs |')
+    print('|---|---|---|---|---|')
     for margin in (0, 1, 2, 3, 5, 8):
-        n, right, gain = margin_test(data, 'crete', margin)
-        print(f'| {margin} points | {n} | {right:.0%} | {gain:+.3f} |')
+        n, right, _ = margin_test(data, 'crete', margin)
+        n3, right3, _ = margin_test(data, 'crete@320bil', margin)
+        print(f'| {margin} points | {right:.0%} | {n} | {right3:.0%} | {n3} |')
     print()
 
 
