@@ -7,7 +7,29 @@ were reached, in order, including what was tried and dropped:
 [process.md](process.md). The scripts and raw tables:
 [experiments/](experiments/README.md).
 
-## What the measurements say
+## Status: the core claim doesn't hold on real phone video
+
+Tried on the owner's own phone videos, today's score barely moves (54–56
+across 56 frames) and doesn't separate the frames that are visibly sharper
+or softer. The test footage below explains why it looked good here: BSD's
+blur is heavy camera shake, with scores spanning 24–78 within a single
+sequence. Split by how different the frames in a window really are (SSIM to
+the sharp twin), the metric's showing comes from the big differences:
+
+| spread of true sharpness in a ±7 window | windows | today's metric removes |
+|---|---|---|
+| large (≥ 0.08 SSIM) | 887 | 80% |
+| moderate (0.03–0.08) | 158 | 58% |
+| small (< 0.03) | 43 | 67%, but the frame you stopped on is already within 0.01 of the best 86% of the time |
+
+And the score is rounded to a whole number: even on BSD, a third of windows
+have a tie for the top score, and in a 54–56 range nearly every window
+does. So every concept below rests on a sharpness measure that works on
+real phone footage, which this one hasn't shown. The next step is to test
+candidate measures on real phone clips where people agree which frames look
+sharper, before building any concept.
+
+## What the measurements say (on BSD's heavy camera shake)
 
 Today every captured frame gets one whole-picture blur score (Crété et al.,
 2007) as it is captured; the tile shows the number and the gallery can sort
