@@ -8,7 +8,6 @@
 
 import {
   type GrabIdentity,
-  isSameGrab,
   outputSignature,
   videoKeyFor,
 } from '../lib/dedupe.js';
@@ -52,6 +51,8 @@ import {
   extractFrames,
   seekTo,
   supportsWideColour,
+  waitForEvent,
+  waitForPresentedFrame,
 } from './extractor.js';
 
 /** What the frame-rate field's hint says, by where the value came from. */
@@ -89,22 +90,6 @@ const HOLD_DELAY_MS = 400;
 const HOLD_REPEAT_MS = 90;
 /** How long a toast stays up. */
 const TOAST_MS = 2600;
-/**
- * How long a warned-about duplicate stays armed for a confirming second tap.
- * Deliberately equal to the duplicate toast's lifetime: the offer is live for
- * exactly as long as the message explaining it is on screen, so a tap after it
- * fades warns again rather than silently grabbing.
- */
-const DUPLICATE_CONFIRM_MS = 4200;
-/**
- * Dead time after the warning during which a second tap is swallowed rather
- * than taken as confirmation. Without it an accidental double-tap — the very
- * accident this check exists to catch — would confirm its own warning before
- * the warning could be read. Chosen to sit above the gap inside a stray
- * double-tap and below the pause before a deliberate second tap; it is a
- * judgement call, not a measured threshold.
- */
-const DUPLICATE_ARM_DELAY_MS = 300;
 
 /** Where a captured frame sits in its clip. */
 type FramePosition = Pick<Frame, 'frameTime' | 'frameIndex' | 'frameCount'>;
@@ -270,10 +255,6 @@ export function createApp(deps: UiDeps): AppHandle {
   let scrubbing = false;
   /** Identity of the loaded video, so frames from different clips never collide. */
   let videoKey = '';
-  /** A duplicate the user has been warned about; a matching second tap grabs it. */
-  let armedDuplicate: { readonly grab: GrabIdentity; ready: boolean } | null = null;
-  let armedReadyTimer: unknown;
-  let armedExpiryTimer: unknown;
   /**
    * Where the frame rate came from: read from the file, typed by the user, or
    * neither yet. `varies` is set when the file's frame durations are uneven.
@@ -752,8 +733,6 @@ export function createApp(deps: UiDeps): AppHandle {
     trimmedTable = null;
     // A new source starts with a fresh decoder.
     asleep = false;
-    // Whatever was armed belonged to the old timeline.
-    disarmDuplicate();
     // A trim range is a property of the clip it was set on, not a lasting
     // preference: carried into an unrelated video it would silently clip it.
     settings.rangeStart = 0;
@@ -1347,26 +1326,26 @@ export function createApp(deps: UiDeps): AppHandle {
     return busy;
   }
 
-  function disarmDuplicate(): void {
-    armedDuplicate = null;
-    timers.clearTimeout(armedReadyTimer);
-    timers.clearTimeout(armedExpiryTimer);
+  /** On to the next frame, or back to the first from the last, and wait for it to show. */
+  async function moveOnFromGrabbed(): Promise<void> {
+    const line = timeline();
+    const index = line.indexAt(video.currentTime);
+    const next = index + 1 < line.count ? index + 1 : 0;
+    if (next === index) return;
+    setTime(line.centreOf(next));
+    toast(next === 0 ? 'Already grabbed — back to frame 1' : `Already grabbed — on to frame ${next + 1}`);
+    await pictureSettled();
   }
 
-  /**
-   * Hold a warned-about grab open for a confirming second tap. The window is
-   * silent — nothing counts down on screen — and lapses on its own.
-   */
-  function armDuplicate(candidate: GrabIdentity): void {
-    disarmDuplicate();
-    const armed = { grab: candidate, ready: false };
-    armedDuplicate = armed;
-    armedReadyTimer = timers.setTimeout(() => {
-      armed.ready = true;
-    }, DUPLICATE_ARM_DELAY_MS);
-    armedExpiryTimer = timers.setTimeout(() => {
-      if (armedDuplicate === armed) armedDuplicate = null;
-    }, DUPLICATE_CONFIRM_MS);
+  /** Resolves once any seek in progress has landed and its frame is on show. */
+  async function pictureSettled(): Promise<void> {
+    if (!video.seeking) return;
+    try {
+      await waitForEvent(video, ['seeked'], { timeoutMs: 2000, timers, label: 'the frame to show' });
+      await waitForPresentedFrame(video, { timers });
+    } catch {
+      // Grab whatever is showing rather than nothing.
+    }
   }
 
   /** What the current settings and the frame on screen would capture. */
@@ -1374,7 +1353,20 @@ export function createApp(deps: UiDeps): AppHandle {
     return { videoKey, frameTime: frameTimeAt(video.currentTime), signature: outputSignature(settings) };
   }
 
+  /**
+   * Grab the frame on screen, or, when it is already in the gallery (at any
+   * output settings), move on to the next frame instead: there is never a
+   * second copy of a frame. Past the last frame it goes back to the first.
+   */
   async function grabCurrentFrame(): Promise<void> {
+    // A grab right after a step or a move would otherwise draw whatever the
+    // decoder had on show before the seek landed.
+    await pictureSettled();
+    const candidate = currentGrab();
+    if (store.findDuplicate(candidate)) {
+      await moveOnFromGrabbed();
+      return;
+    }
     if (store.isFull) {
       toast(`Frame limit reached (${store.count}). Export or clear first.`);
       return;
@@ -1382,30 +1374,6 @@ export function createApp(deps: UiDeps): AppHandle {
 
     const playhead = video.currentTime;
     const at = positionAt(timeline(), playhead);
-    const candidate = currentGrab();
-    // A second tap only confirms the grab it was armed for. Step to another frame
-    // or change a setting in between and this is a different frame, which falls
-    // through to its own duplicate check.
-    const armed = armedDuplicate;
-    const matchesArmed = armed !== null && isSameGrab(armed.grab, candidate);
-    if (matchesArmed && !armed.ready) {
-      // Part of the same stray double-tap as the warning. Swallow it and leave
-      // the offer standing rather than acting on a tap nobody chose to make.
-      return;
-    }
-
-    const confirming = matchesArmed;
-    disarmDuplicate();
-
-    if (!confirming) {
-      const duplicate = store.findDuplicate(candidate);
-      if (duplicate) {
-        armDuplicate(candidate);
-        toast('Already grabbed — click again to grab', DUPLICATE_CONFIRM_MS);
-        return;
-      }
-    }
-
     el.grabBtn.disabled = true;
     try {
       const renderer = makeRenderer(settings.maxEdge, THUMB_MAX_EDGE);
@@ -1462,18 +1430,14 @@ export function createApp(deps: UiDeps): AppHandle {
       return;
     }
 
-    // A batch never asks — a confirmation sheet part-way through a few hundred
-    // frames would be unusable on a phone. Only captures that would be
-    // identical are dropped, before the run starts, which also saves the seek
-    // and the encode for each. Re-running after changing format or size
-    // is a deliberate request for a different rendering of those moments, so
-    // those are captured rather than skipped; the single-frame path warns about
-    // them instead, where one extra tap is a fair price for the choice.
+    // Frames already in the gallery, at any output settings, are left out
+    // before the run starts, which also saves the seek and the encode for
+    // each: the gallery never holds two copies of a frame.
     const signature = outputSignature(settings);
     const line = timeline();
     const frameTimeOf = (time: number): number => Math.max(0, line.startOf(line.indexAt(time)));
     const times = plan.times.filter(
-      (time) => store.findDuplicate({ videoKey, frameTime: frameTimeOf(time), signature })?.kind !== 'exact',
+      (time) => store.findDuplicate({ videoKey, frameTime: frameTimeOf(time), signature }) === null,
     );
     const skipped = plan.times.length - times.length;
     if (times.length === 0) {
@@ -1483,7 +1447,6 @@ export function createApp(deps: UiDeps): AppHandle {
       return;
     }
 
-    disarmDuplicate();
     pausePlayback();
     const resumeAt = video.currentTime;
     const run = new AbortController();
@@ -2147,8 +2110,7 @@ export function createApp(deps: UiDeps): AppHandle {
     whenIdle: () => busy,
     destroy(): void {
       abort?.abort();
-      disarmDuplicate();
-      timers.clearTimeout(toastTimer);
+        timers.clearTimeout(toastTimer);
       timers.clearTimeout(clearTimer);
       releaseViewerImage();
       releaseSource();

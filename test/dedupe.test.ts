@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import {
   DUPLICATE_TOLERANCE_SECONDS,
   findDuplicate,
-  isSameGrab,
   isSameMoment,
   outputSignature,
   videoKeyFor,
@@ -92,13 +91,6 @@ describe('isSameMoment', () => {
 
   it('holds regardless of output settings', () => {
     expect(isSameMoment(grab(1), grab(1, { signature: 'png:-:720:none' }))).toBe(true);
-  });
-});
-
-describe('isSameGrab', () => {
-  it('requires the settings to match as well as the moment', () => {
-    expect(isSameGrab(grab(1), grab(1))).toBe(true);
-    expect(isSameGrab(grab(1), grab(1, { signature: 'png:-:720:none' }))).toBe(false);
   });
 });
 

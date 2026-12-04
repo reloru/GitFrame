@@ -52,8 +52,8 @@ export function videoKeyFor(source: VideoSource | null | undefined): string {
 
 /**
  * Everything about the current settings that changes the bytes a capture
- * produces. Two grabs of one moment with different signatures are different
- * images, and the UI says so rather than calling them identical.
+ * produces. The gallery holds one copy of a frame whatever the settings; the
+ * signature tells an identical capture from one at other settings.
  */
 export function outputSignature(settings: Settings): string {
   const format = formatById(settings.formatId);
@@ -95,15 +95,6 @@ export function isSameMoment(
   if (a.videoKey === '' || a.videoKey !== b.videoKey) return false;
   if (!isUsableTime(a.frameTime) || !isUsableTime(b.frameTime)) return false;
   return Math.abs(a.frameTime - b.frameTime) <= tolerance;
-}
-
-/** True when two grabs would produce the same file: same moment, same output settings. */
-export function isSameGrab(
-  a: GrabIdentity,
-  b: GrabIdentity,
-  tolerance: number = DUPLICATE_TOLERANCE_SECONDS,
-): boolean {
-  return a.signature === b.signature && isSameMoment(a, b, tolerance);
 }
 
 /**
