@@ -78,8 +78,9 @@ alone is less sure (on real 720p clips, 81% of the 1024 pick's gain against
 looking at it. Two routes, chosen at run time:
 
 - WebCodecs where the browser has it and the file is MP4/MOV: decode from
-  the keyframe before the window to its end (one GOP plus 15 frames, often
-  under 60 frames) at about 3 ms a frame, score 15 at 320 px (9 ms each) and
+  the keyframe before the window to its end (up to one keyframe interval
+  plus 15 frames; 45 frames for a 1-second interval at 30 fps) at about 3 ms
+  a frame, score 15 at 320 px (9 ms each) and
   three at 1024 (40 ms each). About 0.4 s in Chromium.
 - Otherwise a second, hidden `<video>` on the same object URL, seeking to
   the 15 frame centres (35 ms each scored at 320 px, 72 ms with B-frames)

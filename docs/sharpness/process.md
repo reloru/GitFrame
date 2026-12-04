@@ -27,15 +27,16 @@ Read `src/lib/sharpness.ts`, `src/app/extractor.ts`, `src/app/ui.ts`,
 Weak points visible from the code and the PR notes, before any measurement:
 
 1. It ranks what you already grabbed; it doesn't help you find the sharp
-   frame. On a phone clip the sharp frame is usually one or two frames away
-   from the one you stopped on.
+   frame. If hand shake leaves sharp frames between blurred ones, the sharp
+   frame may be a frame or two from the one you stopped on (tested in
+   section 4).
 2. One number for the whole picture. A sharp subject in front of a soft
    background (portrait-style video) reads as blurry; a blurred runner on a
    sharp street reads as sharp.
 3. An absolute 0–100 number invites comparison across scenes, where it
-   means little: a sharp shot of a white wall scores below a soft shot of
-   leaves. PR #14's own test shows it flattening out (81, 80, 55, 26, 14, 16
-   for 0 → 10 px of blur).
+   may mean little: a sharp shot of a plain wall could score below a soft
+   shot of leaves (tested in section 5). PR #14's own test shows it
+   flattening out (81, 80, 55, 26, 14, 16 for 0 → 10 px of blur).
 4. It doesn't say *why* a frame is soft (shake, focus, subject motion), so
    it can't say whether a neighbouring frame will be better.
 
@@ -81,7 +82,8 @@ sharpest?* So the main test (`bsd_scores.py`, `bsd_analyse.py`,
 measures how far the pick falls short of the truly sharpest frame in the
 window (SSIM to the sharp twin). The Python port of the app's metric was
 first checked against the app's own reference value (0.1649540467 against
-0.164954048588, float32 rounding).
+0.164954048588, float32 rounding), and later against the app's TypeScript
+itself on 13 real frames (`check_against_app.mjs`: largest difference 1e-8).
 
 What came back:
 
@@ -133,7 +135,8 @@ concepts:
 
 `browser/bench.ts` with `run_bench.mjs`, headless Chromium 158 on a 4-core
 Linux container, software decoding, a 300-frame 1080p30 H.264 clip made from
-a real hand-held clip. Per frame:
+a real hand-held clip. (This first run overlapped another job and its seek
+timings are about twice too slow; section 15 has the clean rerun.) Per frame:
 
 | route | no scoring | scored at 1024 | at 512 | at 256 |
 |---|---|---|---|---|
@@ -148,8 +151,9 @@ and 2.3 ms at 256; the rest of each WebCodecs frame is drawing it small and
 reading the pixels back.
 
 So: scoring every frame of a minute of 30 fps video (1,800 frames) takes
-about 16 s through WebCodecs at 256 px, against roughly 4 minutes the way a
-batch run reaches frames today. These are Chromium numbers, not iPhone
+about 16 s through WebCodecs at 320 px, against about 2 minutes seeking and
+scoring at 1024 px the way frames are reached today (clean numbers from
+section 15; this run said 4 minutes). These are Chromium numbers, not iPhone
 numbers, and only the ratios carry over.
 
 WebCodecs on Safari, from Apple's release notes: video WebCodecs and 2D-only
