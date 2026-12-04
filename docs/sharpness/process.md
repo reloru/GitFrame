@@ -248,3 +248,29 @@ the gap:
 
 So scans run small (320–512 px) and any final pick is confirmed at
 1024 px on a shortlist of three.
+
+## 12. How big a gap is worth acting on
+
+A gallery that suggests swapping a frame for a neighbour needs a threshold,
+or it will churn on noise. From the BSD scores (`bsd_analyse.py`), for
+frames up to 3 apart where one scores higher by at least the gap:
+
+| gap | higher one truly sharper |
+|---|---|
+| any | 75% |
+| 3 points | 87% |
+| 5 points | 92% |
+| 8 points | 96% |
+
+Five points at 1024 px is the threshold the concepts use.
+
+## 13. Focus peaking, so the user can see where it's sharp
+
+`peaking.py` ([picture](experiments/results/peaking.jpg)) marks edges that
+are steep for their own contrast (slope over the 9 px local range). A fixed
+threshold on that ratio means "crisper than about 4 px at 512 px wide",
+whatever the contrast. A threshold relative to each frame would light up the
+same share of every frame and say nothing about focus. On two neighbouring
+frames of a real clip it marks 4.0% and 10.7% of pixels, and the picture
+shows which parts of the soft frame survived. A plain JavaScript version
+(`browser/js_costs.mjs`) takes about 11 ms at 512×288.

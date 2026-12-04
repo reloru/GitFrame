@@ -67,9 +67,9 @@ console.log(JSON.stringify(await page.evaluate(() => window.probe())));
 
 const specs = [];
 for (const clip of clips) {
-  for (const edge of [0, 1024, 512, 256]) specs.push({ mode: 'seek', url: `/${clip}`, edge, frames: 60 });
+  for (const edge of [0, 1024, 512, 320, 256]) specs.push({ mode: 'seek', url: `/${clip}`, edge, frames: 60 });
   for (const edge of [0, 256]) for (const rate of [1, 2, 4]) specs.push({ mode: 'play', url: `/${clip}`, edge, rate });
-  for (const edge of [0, 1024, 512, 256]) specs.push({ mode: 'webcodecs', url: `/${clip}`, edge, frames: 300 });
+  for (const edge of [0, 1024, 512, 320, 256]) specs.push({ mode: 'webcodecs', url: `/${clip}`, edge, frames: 300 });
 }
 
 console.log('| clip | mode | edge | frames | ms/frame | draw+read ms | score ms | note |');

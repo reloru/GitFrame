@@ -136,7 +136,15 @@ def main(data, out_dir):
     for i, t in enumerate(tiles):
         sheet.paste(t, ((i % 2) * 400, (i // 2) * 300))
     sheet.save(os.path.join(out_dir, 'handheld_nearby.jpg'), quality=82)
-    print('\n![Middle frame (left) and the sharpest frame within +/-7 (right), centre crops at full size](handheld_nearby.jpg)')
+    lanes = Image.new('RGB', (600, 3 * 80), (11, 15, 20))
+    d = ImageDraw.Draw(lanes)
+    for i, name in enumerate(('blur_video_001', 'blur_video_006', 'blur_video_008')):
+        lanes.paste(Image.open(os.path.join(out_dir, f'lane_{name}.png')), (0, i * 80 + 18))
+        label = name.replace('blur_video_', 'clip ')
+        d.text((4, i * 80 + 3), f'{label}: sharpness of each of its 100 frames, relative to the clip', fill=(200, 200, 200))
+    lanes.save(os.path.join(out_dir, 'lanes.png'))
+    print('\n![Three clips as a sharpness lane would draw them](lanes.png)')
+    print('\n![A frame (left) and a frame at most 3 away showing nearly the same picture (right), centre crops at full size](handheld_nearby.jpg)')
 
 
 if __name__ == '__main__':

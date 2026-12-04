@@ -162,6 +162,16 @@ def main(path):
         print(f'| {size} px, confirm at 640 | {r:.0%} | {h:.0%} |')
     print()
 
+    print('## How big a gap means "really sharper"?\n')
+    print('Frames up to 3 apart (the same picture, near enough); when one scores higher by at least the gap,')
+    print('how often is it truly sharper? Sets the threshold for suggesting a swap.\n')
+    print('| score gap at least | pairs | higher one truly sharper | mean SSIM gained |')
+    print('|---|---|---|---|')
+    for margin in (0, 1, 2, 3, 5, 8):
+        n, right, gain = margin_test(data, 'crete', margin)
+        print(f'| {margin} points | {n} | {right:.0%} | {gain:+.3f} |')
+    print()
+
 
 def shortlist_test(data, coarse, fine, k=7, keep=3):
     """Shortlist `keep` frames by the coarse score, then pick among them by the fine score."""
@@ -177,6 +187,21 @@ def shortlist_test(data, coarse, fine, k=7, keep=3):
             rand.append(g.max() - g.mean())
             hits.append(g.max() - g[pick] <= 0.01)
     return 1 - np.mean(short) / np.mean(rand), float(np.mean(hits))
+
+
+def margin_test(data, metric, margin, k=3):
+    """For frames up to k apart whose scores differ by at least `margin`, how often is the higher one sharper?"""
+    right = n = 0
+    gains = []
+    for cols in data.values():
+        g, s = cols[GT], cols[metric]
+        for i in range(len(g)):
+            for j in range(max(0, i - k), min(len(g), i + k + 1)):
+                if j != i and s[j] > s[i] and s[j] - s[i] >= margin:
+                    n += 1
+                    right += g[j] > g[i]
+                    gains.append(g[j] - g[i])
+    return n, right / max(n, 1), float(np.mean(gains))
 
 
 if __name__ == '__main__':

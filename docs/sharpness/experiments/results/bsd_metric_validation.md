@@ -102,3 +102,17 @@ full-size scores per window instead of fifteen.
 | 107 px, confirm at 640 | 66% | 64% |
 | 80 px, confirm at 640 | 60% | 59% |
 
+## How big a gap means "really sharper"?
+
+Frames up to 3 apart (the same picture, near enough); when one scores higher by at least the gap,
+how often is it truly sharper? Sets the threshold for suggesting a swap.
+
+| score gap at least | pairs | higher one truly sharper | mean SSIM gained |
+|---|---|---|---|
+| 0 points | 3552 | 75% | +0.033 |
+| 1 points | 2685 | 80% | +0.043 |
+| 2 points | 2197 | 84% | +0.051 |
+| 3 points | 1796 | 87% | +0.059 |
+| 5 points | 1269 | 92% | +0.075 |
+| 8 points | 832 | 96% | +0.094 |
+
