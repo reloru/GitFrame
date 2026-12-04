@@ -1,0 +1,92 @@
+# BSD: does the metric find the sharp frame?
+
+Sequences: 015, 028, 044, 069, 080, 107, 120, 129 (BSD 2ms/16ms test split), 1200 frames.
+Ground truth: SSIM of each blurred frame to its sharp twin. Produced by `bsd_analyse.py`.
+
+## How much a nearby frame can gain
+
+Mean SSIM shortfall of the frame in the middle of a +/-k window from the sharpest frame in it,
+and how often the middle frame is already within 0.01 of the best.
+
+| window | middle frame short by | middle frame already best (within 0.01) |
+|---|---|---|
+| +/-3 | 0.0549 | 28% |
+| +/-7 | 0.0806 | 19% |
+| +/-15 | 0.1072 | 15% |
+
+Per-sequence SSIM range (min-max over 150 frames), to show how much blur varies along a clip:
+
+| 015 | 028 | 044 | 069 | 080 | 107 | 120 | 129 |
+|---|---|---|---|---|---|---|---|
+| 0.62-0.98 | 0.74-0.97 | 0.49-0.98 | 0.85-0.97 | 0.70-0.97 | 0.76-0.98 | 0.66-0.97 | 0.57-0.96 |
+
+## Picking the sharpest frame in a window, at native size (640 px)
+
+"Removed" is the share of a random pick's shortfall that the metric removes (1 = always picks the best).
+"Hit" is how often its pick is within 0.01 SSIM of the best.
+
+| metric | +/-3 removed | +/-3 hit | +/-7 removed | +/-7 hit | +/-15 removed | +/-15 hit | pairs right (+/-15, clear) | Spearman within seq (mean / worst) | Spearman pooled |
+|---|---|---|---|---|---|---|---|---|---|
+| crete | 77% | 77% | 79% | 77% | 76% | 79% | 78.0% | 0.56 / -0.11 | 0.60 |
+| crete_raw | 70% | 71% | 71% | 71% | 62% | 64% | 73.8% | 0.47 / -0.02 | 0.49 |
+| crete_local | 61% | 60% | 64% | 56% | 59% | 49% | 71.5% | 0.38 / -0.01 | 0.36 |
+| lapvar | 59% | 69% | 59% | 67% | 57% | 70% | 68.2% | 0.28 / -0.29 | 0.24 |
+| lapvar_med | 57% | 68% | 62% | 68% | 58% | 70% | 67.8% | 0.28 / -0.34 | 0.27 |
+| tenengrad | 55% | 67% | 57% | 65% | 57% | 64% | 67.9% | 0.31 / -0.39 | 0.31 |
+| tenengrad_med | 55% | 66% | 57% | 64% | 57% | 64% | 68.2% | 0.32 / -0.39 | 0.33 |
+| grad_top | 58% | 66% | 63% | 64% | 64% | 66% | 69.4% | 0.36 / -0.22 | 0.43 |
+| edge_width | 49% | 57% | 41% | 41% | 27% | 28% | 68.2% | 0.26 / -0.23 | 0.22 |
+
+Clear pairs: frames up to 15 apart whose SSIM differs by at least 0.02 (12618 pairs).
+
+## Analysis size
+
+The same window test (+/-7) with the frame shrunk before scoring. BSD is 640 px wide; a phone clip is
+1920 px (1080p) or 3840 px (4K), and camera shake spans proportionally more pixels there, so a BSD
+size of S behaves roughly like 3S on a 1080p clip and 6S on 4K. "bil" shrinks like a canvas
+drawImage (four-pixel bilinear, aliases), "box" averages the footprint.
+
+**crete**
+
+| BSD size | ~1080p equivalent | removed (bil) | hit (bil) | removed (box) | hit (box) |
+|---|---|---|---|---|---|
+| 640 | 1920 | 79% | 77% | (native) | |
+| 320 | 960 | 78% | 76% | 78% | 76% |
+| 213 | 639 | 75% | 72% | 73% | 71% |
+| 160 | 480 | 71% | 68% | 68% | 66% |
+| 107 | 321 | 59% | 56% | 55% | 56% |
+| 80 | 240 | 44% | 44% | 39% | 40% |
+
+**tenengrad_med**
+
+| BSD size | ~1080p equivalent | removed (bil) | hit (bil) | removed (box) | hit (box) |
+|---|---|---|---|---|---|
+| 640 | 1920 | 57% | 64% | (native) | |
+| 320 | 960 | 61% | 62% | 61% | 62% |
+| 213 | 639 | 57% | 58% | 54% | 57% |
+| 160 | 480 | 52% | 51% | 50% | 50% |
+| 107 | 321 | 45% | 47% | 42% | 43% |
+| 80 | 240 | 39% | 40% | 34% | 36% |
+
+**grad_top**
+
+| BSD size | ~1080p equivalent | removed (bil) | hit (bil) | removed (box) | hit (box) |
+|---|---|---|---|---|---|
+| 640 | 1920 | 63% | 64% | (native) | |
+| 320 | 960 | 63% | 62% | 63% | 62% |
+| 213 | 639 | 63% | 58% | 63% | 59% |
+| 160 | 480 | 62% | 57% | 61% | 58% |
+| 107 | 321 | 56% | 51% | 54% | 50% |
+| 80 | 240 | 50% | 46% | 45% | 43% |
+
+**lapvar_med**
+
+| BSD size | ~1080p equivalent | removed (bil) | hit (bil) | removed (box) | hit (box) |
+|---|---|---|---|---|---|
+| 640 | 1920 | 62% | 68% | (native) | |
+| 320 | 960 | 63% | 68% | 63% | 68% |
+| 213 | 639 | 64% | 65% | 64% | 65% |
+| 160 | 480 | 64% | 62% | 64% | 62% |
+| 107 | 321 | 61% | 62% | 58% | 55% |
+| 80 | 240 | 58% | 57% | 53% | 49% |
+
