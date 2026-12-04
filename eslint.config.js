@@ -28,4 +28,21 @@ export default tseslint.config(
       'no-console': 'off',
     },
   },
+  {
+    // Experiment drivers under docs/: Node scripts whose page.evaluate callbacks run in the browser.
+    files: ['docs/**/*.mjs'],
+    languageOptions: {
+      globals: {
+        console: 'readonly',
+        process: 'readonly',
+        URL: 'readonly',
+        performance: 'readonly',
+        window: 'readonly',
+        document: 'readonly',
+      },
+    },
+    rules: {
+      'no-console': 'off',
+    },
+  },
 );

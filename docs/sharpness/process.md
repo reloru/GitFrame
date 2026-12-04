@@ -1,0 +1,440 @@
+# Sharpness rethink: process log
+
+A running record of how the ideas in [README.md](README.md) were reached:
+what was read, what was measured, what each result changed. Entries are in
+the order the work happened. Numbers measured in headless Chromium or Node on
+a Linux container are marked as such; none of them is an iPhone measurement.
+
+## 1. What exists today
+
+Read `src/lib/sharpness.ts`, `src/app/extractor.ts`, `src/app/ui.ts`,
+`src/lib/store.ts`, PRs #14 and #39.
+
+- **Metric.** Crété, Dolmière, Ladret & Nicolas (SPIE 6492, 2007), the
+  "blur effect": re-blur the luma with a 9-tap box filter along each axis and
+  measure how much neighbour-to-neighbour variation that removes; take the
+  worse axis. A 3×3 median runs first so grain isn't counted as sharpness.
+  Reported as `round((1 − blur) × 100)`.
+- **Where it runs.** Inside `capture()`, on a second canvas at a fixed
+  1024 px longest edge, for every frame that is grabbed or batch-extracted.
+  It is the largest single cost of a batch run (PR #39 halved it by inlining
+  the median network; a run is about 130 ms per frame in headless Chromium).
+- **Where it shows.** A number badge on each gallery tile, a
+  Time / Sharpest-first switch, and "sharpness N" in the viewer's meta line.
+- **What it is used for.** Only to order frames that are already captured.
+  Nothing uses it to decide *which* frame to capture.
+
+Weak points visible from the code and the PR notes, before any measurement:
+
+1. It ranks what you already grabbed; it doesn't help you find the sharp
+   frame. If hand shake leaves sharp frames between blurred ones, the sharp
+   frame may be a frame or two from the one you stopped on (tested in
+   section 4).
+2. One number for the whole picture. A sharp subject in front of a soft
+   background (portrait-style video) reads as blurry; a blurred runner on a
+   sharp street reads as sharp.
+3. An absolute 0–100 number invites comparison across scenes, where it
+   may mean little: a sharp shot of a plain wall could score below a soft
+   shot of leaves (tested in section 5). PR #14's own test shows it
+   flattening out (81, 80, 55, 26, 14, 16 for 0 → 10 px of blur).
+4. It doesn't say *why* a frame is soft (shake, focus, subject motion), so
+   it can't say whether a neighbouring frame will be better.
+
+## 2. Constraints every idea has to respect
+
+From `CLAUDE.md`, `worker/index.ts` and the code:
+
+- Nothing uploaded, nothing stored. Any per-frame scores live in memory for
+  the session, like the frames themselves.
+- CSP: `script-src 'self'`, no `worker-src`, so a dedicated Web Worker
+  loaded from a same-origin file is allowed (a `blob:` worker is not).
+  WebAssembly needs `'wasm-unsafe-eval'` added to `script-src`. A bundled
+  model is fine if it is served from the app's own origin.
+- Times handed to the video are frame centres from a `FrameTimeline`;
+  duplicates are by frame; batch plans are capped at 300 frames and the
+  store at 500.
+- iOS Safari stops painting a paused, backgrounded video; anything that
+  decodes after the page comes back needs `wake()` first.
+- The `<video>` element the user is looking at can't also be driven by a
+  background scan. A scan needs a second element or WebCodecs.
+
+## 3. Test material
+
+No real phone footage ships with the repo (the fixtures are tiny synthetic
+clips), so two public sets were pulled, a few files at a time, with HTTP range
+requests (`experiments/fetch_data.py`):
+
+- **BSD** (Zhong et al., ECCV 2020), 2 ms / 16 ms split: real camera-shake
+  video recorded through a beam splitter, so every blurred frame has a sharp
+  twin taken at the same instant. 640×480. Eight test sequences of 150
+  frames. This is the ground truth for "which frame is sharpest".
+- **Real-Blurred-Videos** (MIT): ten real handheld clips, 100 frames each,
+  1280×720, no sharp reference. Used for things that need phone-like
+  resolution and real hand-held behaviour, only after the metric has been
+  checked on BSD.
+
+## 4. Is today's metric any good at the job that matters?
+
+The job that matters is local: *among the frames around here, which is
+sharpest?* So the main test (`bsd_scores.py`, `bsd_analyse.py`,
+[results](experiments/results/bsd_metric_validation.md)) slides a window of
+±k frames along each BSD sequence, lets each metric pick a frame, and
+measures how far the pick falls short of the truly sharpest frame in the
+window (SSIM to the sharp twin). The Python port of the app's metric was
+first checked against the app's own reference value (0.1649540467 against
+0.164954048588, float32 rounding), and later against the app's TypeScript
+itself on 13 real frames (`check_against_app.mjs`: largest difference 1e-8).
+
+What came back:
+
+- **There is a lot to gain nearby.** In a ±7 frame window (half a second
+  at 30 fps) the frame in the middle is the sharpest, within 0.01 SSIM, only
+  19% of the time; on average it is 0.08 SSIM short of the best. Hand-held
+  shake really does leave sharp frames between blurred ones.
+- **Today's metric is the best candidate tried.** It removes 77–79% of a
+  random pick's shortfall and lands within 0.01 of the best 77% of the time.
+  Variance of the Laplacian, Tenengrad and a top-1% gradient measure remove
+  55–64%; the median prefilter helps the Crété metric (70% without it).
+  The Crété score is a ratio, so it is not thrown by a change of exposure or
+  contrast between neighbouring frames; the gradient-energy measures are.
+  So the reimagining keeps this metric as its core and changes what it is
+  pointed at.
+- **A local "sharpest 10% of tiles" variant is worse** on BSD (61–64%):
+  BSD's blur is camera shake, which is global, and the per-tile scores are
+  noisier. A region score has to earn its place on a different case (a moving
+  subject, a soft background); see below.
+- **Small analysis sizes are almost free.** Scored at 320 px it removes 78%
+  (against 79% at 640); at 213 px 75%; at 160 px 71%; below that it falls
+  off (59% at 107, 44% at 80). Shrinking the way a canvas does (no
+  pre-filter) is no worse than an area average. What matters is the analysis
+  size relative to the field of view, not the source resolution: a 1080p or
+  4K phone frame shrunk to 320 px shows the same shake, in pixels, as a BSD
+  frame shrunk to 320 px, if the shake is the same angle.
+  (A first draft of the table claimed a BSD size S was like 3S on 1080p;
+  that double-counted the resolution and was removed.)
+
+## 5. The absolute number is not comparable between scenes
+
+Per sequence, the median score of the sharpest tenth of frames ranges from
+48 to 65, and of the blurriest tenth from 33 to 52. The blurriest tenth of
+sequence 069 (52) scores above the sharpest tenth of sequence 044 (48). A
+badge reading "52" is therefore a poor frame in one clip and better than the
+best frame of another. Over a whole sequence the score's rank correlation
+with the truth averages 0.56, and in 044 it is −0.11.
+
+Sequence 044 shows why: it is a fast pan. Its sharpest frames are a close-up
+of a fence with a flat pole and a defocused background (score 44); its
+blurriest are smeared foliage (42–46). The score follows the content, not the
+blur, as soon as the content changes under it. Two consequences for the
+concepts:
+
+- comparisons should be between frames that show the same scene;
+- a number on a tile, read on its own, should go.
+
+## 6. How fast can frames reach the metric?
+
+`browser/bench.ts` with `run_bench.mjs`, headless Chromium 158 on a 4-core
+Linux container, software decoding, a 300-frame 1080p30 H.264 clip made from
+a real hand-held clip. (This first run overlapped another job and its seek
+timings are about twice too slow; section 15 has the clean rerun.) Per frame:
+
+| route | no scoring | scored at 1024 | at 512 | at 256 |
+|---|---|---|---|---|
+| seek to each frame (today) | 55 ms | 128 ms | 55 ms | 33 ms |
+| hidden video playing at 1× | 33 ms (all frames) | | | 33 ms (all frames) |
+| hidden video at 2× / 4× | 21 / 17 ms, but 20% / 50% of frames dropped | | | |
+| WebCodecs `VideoDecoder` | 3.2 ms | 41 ms | 17.5 ms | 8.7 ms |
+
+With B-frames (GOP 60) seeking gets slower (66 ms at 256) and WebCodecs
+doesn't (9.2 ms). Scoring itself costs about 31–62 ms at 1024, 8 ms at 512
+and 2.3 ms at 256; the rest of each WebCodecs frame is drawing it small and
+reading the pixels back.
+
+So: scoring every frame of a minute of 30 fps video (1,800 frames) takes
+about 16 s through WebCodecs at 320 px, against about 2 minutes seeking and
+scoring at 1024 px the way frames are reached today (clean numbers from
+section 15; this run said 4 minutes). These are Chromium numbers, not iPhone
+numbers, and only the ratios carry over.
+
+WebCodecs on Safari, from Apple's release notes: video WebCodecs and 2D-only
+`OffscreenCanvas` arrived in Safari 16.4; WebCodecs HEVC, which is what an
+iPhone records by default, in 17.4. Feeding a `VideoDecoder` needs a
+demuxer: `src/lib/mp4.ts` already reads `stts`/`ctts`/`elst`; it would also
+need `stsd` (`avcC`/`hvcC`), `stsz`, `stsc`, `stco`/`co64` and `stss`.
+`browser/demux.ts` is that, in about 150 lines, and decodes the test clips.
+
+## 7. Compression, and a free hint that didn't work
+
+`bsd_codec.py` ([results](experiments/results/bsd_codec.md)) encodes each BSD
+sequence the way a phone would (H.264 and HEVC at bitrates scaled from a
+phone's 1080p30 rate, with and without B-frames, plus a starved H.264) and
+reruns the window test on the decoded frames at 320 px. The metric doesn't
+care: 77–79% in every case against 78% on the lossless frames. The median
+prefilter is part of why: blocking and ringing are small-scale.
+
+The same script asks whether the per-frame byte sizes in the MP4 index,
+readable without decoding anything, could stand in for sharpness (a frame
+with less detail should compress smaller). Ranked within frame type, the
+biggest frame in a window removes only 21–24% of a random pick's shortfall.
+Not a concept; not even a useful prior. **Dropped.**
+
+## 8. Scoring only the scene the frames share: dropped
+
+`bsd_aligned.py` ([results](experiments/results/bsd_aligned.md)) answers
+sequence 044's failure head-on: align every frame in a ±7 window to the
+middle one (phase correlation) and score only the region all of them show,
+so every frame is judged on the same content. It doesn't help (77% against
+78%): in the pans where it would matter, the shared region shrinks to a
+median of 8% of the frame, and half the windows have too little to use.
+**Dropped**; what survives from it is that comparisons should stay short
+(a few frames) when the camera is moving fast.
+
+## 9. A moving subject, a tracking pan, a soft background
+
+`synth_subject.py` ([results](experiments/results/subject.md)) builds
+15-frame windows from real BSD textures with drawn-on blur, where only the
+subject's sharpness counts:
+
+| | moving subject, steady shot | tracking pan | soft background, shake |
+|---|---|---|---|
+| whole frame (today) | 62% | 58% | 92% |
+| automatic: best 3 tiles | 41% | 74% | 89% |
+| automatic: region fixed per window | 50% | 67% | 81% |
+| user taps the subject | **70%** | **77%** | 86% |
+
+No automatic region rule wins both subject cases: picking the sharpest tiles
+finds the sharp background when the subject is the thing moving. Letting the
+user say what must be sharp (a tap) is the only option better than the whole
+frame in both subject cases, and costs a little when the whole frame shakes.
+So a region score is offered as a user's choice, never on by default.
+(Section 20 reruns this with 200 trials per case; the moving-subject gain
+above turned out to be noise.)
+
+## 10. Shake or focus: not reliable enough to label
+
+`synth_blurtype.py` ([results](experiments/results/blur_type.md)) measures
+the Crété blur along 8 directions: motion blur should smear one direction and
+spare the others, defocus smears all. One threshold on the spread labels
+synthetic motion vs defocus correctly 75% of the time, and labels 89% of
+BSD's clearly shaken frames as shake. Scenes with strong straight lines look
+"directional" while sharp. A per-frame label wrong one time in four would
+mislead. **Dropped as a label.** The useful version of the same question is
+answered by the scan itself: if the score swings frame to frame the softness
+is shake and a sharper frame is near; if a whole stretch is uniformly low,
+the app can say "nothing sharper within half a second".
+
+## 11. Real hand-held clips, and a correction
+
+`rbv_analyse.py` ([results](experiments/results/handheld.md)) runs the
+validated metric over the ten 720p Real-Blurred-Videos clips. A first pass
+reported that the middle of a ±7 window was the sharpest frame only 6% of
+the time. Looking at the clips showed why that number can't be used: most
+are whip pans whose blur grows steadily, so the sharpest frame of any window
+sits at its edge, and the picture changes within half a second. The claim was
+withdrawn; BSD answers "is there a sharper frame nearby", and on BSD:
+
+- one frame either side: the current frame is within 0.01 SSIM of the
+  better neighbour only 45% of the time;
+- sharp frames recur: local peaks among the sharpest 40% come a median of
+  7 frames apart.
+
+What the clips are good for is resolution. On them, small analysis sizes
+agree less with a 1024 px score than on BSD (with the 1024 score as truth,
+512 px removes 72% of a random pick's shortfall, 320 px 59%; on BSD, half
+size removes 83% against the full-size score). Why isn't settled: these
+clips have no ground truth, and in their fast pans the content shifts under
+the score, which a larger size may simply track differently. Either way, a
+large size is the safer judge on footage like this, and a two-stage pick
+closes most of the gap:
+
+| shortlist 3 of 15 at | then confirm at full size | result |
+|---|---|---|
+| BSD 213 px | 640 px | 78% vs ground truth (79% scoring all at 640) |
+| BSD 160 px | 640 px | 75% (71% at 160 alone) |
+| clips 512 px | 1024 px | 89% of the 1024 pick's gain |
+| clips 320 px | 1024 px | 81% |
+
+So scans run small (320–512 px) and any final pick is confirmed at
+1024 px on a shortlist of three.
+
+## 12. How big a gap is worth acting on
+
+A gallery that suggests swapping a frame for a neighbour needs a threshold,
+or it will churn on noise. From the BSD scores (`bsd_analyse.py`), for
+frames up to 3 apart where one scores higher by at least the gap:
+
+| gap | higher one truly sharper, scored at 640 px | at 320 px |
+|---|---|---|
+| any | 75% | 76% |
+| 3 points | 87% | 85% |
+| 5 points | 92% | 88% |
+| 8 points | 96% | 93% |
+
+Five points is the threshold the concepts use. It was measured at BSD's
+640 px; the lane scores at 320 px (88%), and a swap would be judged at
+1024 px on phone footage, where it needs re-tuning on a phone.
+
+## 13. Focus peaking, so the user can see where it's sharp
+
+`peaking.py` ([picture](experiments/results/peaking.jpg)) marks edges that
+are steep for their own contrast (slope over the 9 px local range). A fixed
+threshold on that ratio means "crisper than about 4 px at 512 px wide",
+whatever the contrast. A threshold relative to each frame would light up the
+same share of every frame and say nothing about focus. On two neighbouring
+frames of a real clip (Real-Blurred-Videos, MIT licence) it marks 4.0% and
+10.7% of pixels, and the picture
+shows which parts of the soft frame survived. A plain JavaScript version
+(`browser/js_costs.mjs`) takes about 11 ms at 512×288.
+
+## 14. A learned blur model: considered, not pursued now
+
+Experimental methods were on the table, so a small learned model (a CNN that
+regresses blur from a 320 px frame, trained on blurred/sharp pairs such as
+GoPro or BSD's training split) was considered as a replacement for the Crété
+pass. Not pursued here, for three reasons:
+
+- In the decision that matters, the classical metric already lands within
+  0.01 SSIM of the sharpest frame 77% of the time, and part of the rest is
+  ground-truth noise (the sharp twins are a shorter, noisier exposure).
+  There is no measurement yet showing a model would close the gap.
+- Shipping one costs things this app has avoided: model weights served from
+  the app's origin (allowed by the CSP), and either WebAssembly, which needs
+  `'wasm-unsafe-eval'` added to `script-src`, or a hand-written JavaScript or
+  WebGPU inference path.
+- General image-quality models (aesthetic or overall quality scores) answer
+  a different question from "which of these near-identical frames is less
+  blurred".
+
+It stays an upgrade path: every concept takes a "score this small frame"
+function, so a model can replace the Crété pass behind the same interface
+if the 320 px pass turns out to be the weak link on real phone footage.
+
+## 15. The benchmarks again, on an idle machine
+
+The first decode benchmark (section 6) ran while a 4-process scoring job
+was busy, and its seek timings came out nearly twice too slow (128 ms a frame
+at 1024 px instead of 63). WebCodecs timings barely moved. Everything was
+rerun with nothing else running and section 6's table is superseded by
+[decode_bench.md](experiments/results/decode_bench.md). Per frame, 1080p:
+
+| route | no scoring | scored at 1024 | at 320 |
+|---|---|---|---|
+| seek (today) | 32 ms | 63 ms | 35 ms |
+| seek, clip with B-frames | 64 ms | 105 ms | 72 ms |
+| WebCodecs | 2.7 ms | 41 ms | 9.1 ms |
+| WebCodecs, clip with B-frames | 3.1 ms | 40 ms | 11 ms |
+
+4K: seek 97 ms at 320 px, WebCodecs 25 ms (drawing a 4K frame small is most
+of it). Seeking and scoring at 1024 px, the way frames are reached and
+judged today, against WebCodecs at 320 px: about seven times faster at
+1080p, ten with B-frames, five at 4K. The "fifteen times" in an earlier
+draft of the README came from the contaminated run and was corrected.
+
+## 16. What capture-time scoring costs a batch run
+
+`browser/batch_cost.mjs` builds the real app twice, as it is and with the
+score taken out of `capture()`, and drives each through an every-frame run
+of 100 frames of 1080p at phone size in headless Chromium, alternating:
+
+| build | ms per frame (3 runs) |
+|---|---|
+| as it is | 85, 85, 89 |
+| no capture-time score | 50, 51, 50 |
+
+The score is 42% of a batch run's time. Any concept that grades from a scan
+instead of at capture gets that back.
+
+## 17. Merging frames: the rule, set before the result
+
+The first full tremor run (section 18) showed merging onto the frame you
+stopped on (SSIM 0.903) losing to simply moving to the sharpest of the 7
+frames (0.958), with a worst case of −0.083. Merging only earns a place if it
+improves on concept 1, so the second run merges onto the sharpest frame. This
+rule was written before that run's results were read. Concept 6 stays only if
+merging onto the sharpest frame:
+
+- beats the sharpest frame alone by at least 0.01 SSIM on average (the
+  ground truth's noise floor), in both the lossless and the H.264 tremor runs;
+- wins in at least 80% of cases;
+- has a worst case no worse than −0.01;
+- is not worse than the sharpest frame on BSD's real camera motion.
+
+Failing any one drops it from the concepts.
+
+## 18. Merging frames: built, measured, dropped
+
+`fba.py` ([results](experiments/results/merge.md)) implements Fourier burst
+accumulation (Delbracio & Sapiro, IEEE TCI 2015): align the neighbouring
+frames tile by tile, then take each spatial frequency mostly from the frames
+where it is strongest, since hand tremor smears each frame in a different
+direction. Getting it to work at all took three fixes, each found by
+testing the pieces separately (a frame merged with copies of itself comes
+back exactly; shifted copies come back within 0.4 levels):
+
+- BSD's camera moves 16–127 px between frames at 640 px wide, so every frame
+  is smeared the same way and unmatched tiles must be left out; a stricter
+  match test (correlation peak and low-pass agreement) made merging fall
+  back to the original frame instead of ghosting;
+- aligning a blurred frame against a sharp one is unreliable when fine
+  detail votes, so alignment uses only coarse detail (below 0.12 cycles per
+  pixel), with the match score rescaled so a perfect match still reads 1;
+- the first full run lost its 40 minutes of BSD results to a print bug, so
+  results are now cached to disk before printing.
+
+Against the rule in section 17, merging onto the sharpest frame:
+
+| | sharpest frame alone | merged onto it | better in | worst change |
+|---|---|---|---|---|
+| synthetic tremor, lossless | 0.958 | 0.971 (+0.013) | 100% | +0.000 |
+| synthetic tremor, phone-rate H.264 | 0.936 | 0.940 (+0.004) | 67% | −0.003 |
+| BSD, real camera motion | 0.890 | 0.881 (−0.009) | 18% | |
+
+It passes on clean synthetic frames and fails on the two that look like a
+phone's: compressed, and really moving. Merged onto the frame you stopped on
+it also made BSD frames worse (0.846 → 0.834), and even a plain average of
+aligned frames didn't help (0.842). **Concept 6 is dropped.** The README
+lists it under "Tried and dropped" so it isn't proposed again without new
+evidence, such as a better aligner (the paper uses feature matching and a
+homography) tested on real phone clips.
+
+## 19. A sketch that changed the scan size
+
+`mockup.py` draws concepts 1 and 2 with a real clip's real scores
+([sketch](experiments/results/mockup.png)). Drawn first from 320 px scores
+with the lane mapped from the clip's 10th to 90th percentile, it showed two
+problems:
+
+- the clip ends in 13 badly blurred frames, so the 10th percentile fell
+  among them and nearly every other frame hit the top of the lane; the lane
+  now maps the clip's lowest to highest score, with at least a 10-point span
+  so an evenly sharp clip looks flat;
+- at 320 px the steady part of the clip scored in a narrow 58–67 band, and
+  the frame-to-frame swings the 1024 px scores showed (33 → 57 between two
+  neighbouring frames) mostly vanished. This is the same thing section 11
+  measured (on real 720p clips 320 px keeps 59% of the 1024 px pick's gain,
+  512 px 72%, and a 512 px shortlist confirmed at 1024 keeps 89%).
+
+So every scan in the concepts moved from 320 to 512 px. It costs 17 ms a
+frame instead of 9 at 1080p (a minute of video in about 30 s instead of 16),
+and the README says 320 px is the fallback if that proves too slow on a
+phone.
+
+## 20. The subject test with enough trials
+
+Section 9's table rested on 40 trials per case, and its tap box was half the
+frame's short side while the README described a third. Rerun with 200
+trials per case, both box sizes, and a 95% bootstrap interval on each gap
+against the whole frame ([results](experiments/results/subject.md)):
+
+| | moving subject, steady shot | tracking pan | soft background, shake |
+|---|---|---|---|
+| whole frame (today) | 68% | 42% | 94% |
+| automatic regions (three rules) | 34–36% | 64–65% | 73–78% |
+| tap, box half the short side | 73% (+5, −2 to +12) | 74% (+32, +24 to +41) | 82% (−12) |
+| tap, box a third of the short side | 69% (+1, −8 to +9) | **84%** (+42, +34 to +51) | 83% (−11) |
+
+The tap's case is the tracking pan, where it is large and certain. For a
+moving subject on a steady shot the earlier +8 points were noise. When the
+whole frame shakes, the tap costs about 11 points. Concept 5 now says
+exactly that, uses the third-of-the-short-side box, and stays off by
+default.
