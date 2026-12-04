@@ -356,3 +356,61 @@ merging onto the sharpest frame:
 - is not worse than the sharpest frame on BSD's real camera motion.
 
 Failing any one drops it from the concepts.
+
+## 18. Merging frames: built, measured, dropped
+
+`fba.py` ([results](experiments/results/merge.md)) implements Fourier burst
+accumulation (Delbracio & Sapiro, IEEE TCI 2015): align the neighbouring
+frames tile by tile, then take each spatial frequency mostly from the frames
+where it is strongest, since hand tremor smears each frame in a different
+direction. Getting it to work at all took three fixes, each found by
+testing the pieces separately (a frame merged with copies of itself comes
+back exactly; shifted copies come back within 0.4 levels):
+
+- BSD's camera moves 16–127 px between frames at 640 px wide, so every frame
+  is smeared the same way and unmatched tiles must be left out; a stricter
+  match test (correlation peak and low-pass agreement) made merging fall
+  back to the original frame instead of ghosting;
+- aligning a blurred frame against a sharp one is unreliable when fine
+  detail votes, so alignment uses only coarse detail (below 0.12 cycles per
+  pixel), with the match score rescaled so a perfect match still reads 1;
+- the first full run lost its 40 minutes of BSD results to a print bug, so
+  results are now cached to disk before printing.
+
+Against the rule in section 17, merging onto the sharpest frame:
+
+| | sharpest frame alone | merged onto it | better in | worst change |
+|---|---|---|---|---|
+| synthetic tremor, lossless | 0.958 | 0.971 (+0.013) | 100% | +0.000 |
+| synthetic tremor, phone-rate H.264 | 0.936 | 0.940 (+0.004) | 67% | −0.003 |
+| BSD, real camera motion | 0.890 | 0.881 (−0.009) | 18% | |
+
+It passes on clean synthetic frames and fails on the two that look like a
+phone's: compressed, and really moving. Merged onto the frame you stopped on
+it also made BSD frames worse (0.846 → 0.834), and even a plain average of
+aligned frames didn't help (0.842). **Concept 6 is dropped.** The README
+lists it under "Tried and dropped" so it isn't proposed again without new
+evidence, such as a better aligner (the paper uses feature matching and a
+homography) tested on real phone clips.
+
+## 19. A sketch that changed the scan size
+
+`mockup.py` draws concepts 1 and 2 with a real clip's real scores
+([sketch](experiments/results/mockup.png)). Drawn first from 320 px scores
+with the lane mapped from the clip's 10th to 90th percentile, it showed two
+problems:
+
+- the clip ends in 13 badly blurred frames, so the 10th percentile fell
+  among them and nearly every other frame hit the top of the lane; the lane
+  now maps the clip's lowest to highest score, with at least a 10-point span
+  so an evenly sharp clip looks flat;
+- at 320 px the steady part of the clip scored in a narrow 58–67 band, and
+  the frame-to-frame swings the 1024 px scores showed (33 → 57 between two
+  neighbouring frames) mostly vanished. This is the same thing section 11
+  measured (on real 720p clips 320 px keeps 59% of the 1024 px pick's gain,
+  512 px 72%, and a 512 px shortlist confirmed at 1024 keeps 89%).
+
+So every scan in the concepts moved from 320 to 512 px. It costs 17 ms a
+frame instead of 9 at 1080p (a minute of video in about 30 s instead of 16),
+and the README says 320 px is the fallback if that proves too slow on a
+phone.
