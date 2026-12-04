@@ -133,24 +133,50 @@ def main(path):
     print(f'\nClear pairs: frames up to 15 apart whose SSIM differs by at least 0.02 ({pair_accuracy(data, "crete")[1]} pairs).\n')
 
     print('## Analysis size\n')
-    print('The same window test (+/-7) with the frame shrunk before scoring. BSD is 640 px wide; a phone clip is')
-    print('1920 px (1080p) or 3840 px (4K), and camera shake spans proportionally more pixels there, so a BSD')
-    print('size of S behaves roughly like 3S on a 1080p clip and 6S on 4K. "bil" shrinks like a canvas')
-    print('drawImage (four-pixel bilinear, aliases), "box" averages the footprint.\n')
+    print('The same window test (+/-7) with the frame shrunk before scoring. What matters is the analysis size')
+    print('relative to the field of view: a phone frame shrunk to S px shows the same shake, in pixels, as a')
+    print('BSD frame shrunk to S px, for the same angle of shake. "bil" shrinks like a canvas drawImage')
+    print('(four-pixel bilinear, aliases), "box" averages the footprint.\n')
     sizes = [640, 320, 213, 160, 107, 80]
     for name in ['crete', 'tenengrad_med', 'grad_top', 'lapvar_med']:
         print(f'**{name}**\n')
-        print('| BSD size | ~1080p equivalent | removed (bil) | hit (bil) | removed (box) | hit (box) |')
-        print('|---|---|---|---|---|---|')
+        print('| analysis size | removed (bil) | hit (bil) | removed (box) | hit (box) |')
+        print('|---|---|---|---|---|')
         for size in sizes:
             if size == 640:
                 r = window_test(data, name, 7)
-                print(f'| {size} | {size * 3} | {r["removed"]:.0%} | {r["hit"]:.0%} | (native) | |')
+                print(f'| {size} (native) | {r["removed"]:.0%} | {r["hit"]:.0%} | | |')
                 continue
             rb = window_test(data, f'{name}@{size}bil', 7)
             rx = window_test(data, f'{name}@{size}box', 7)
-            print(f'| {size} | {size * 3} | {rb["removed"]:.0%} | {rb["hit"]:.0%} | {rx["removed"]:.0%} | {rx["hit"]:.0%} |')
+            print(f'| {size} | {rb["removed"]:.0%} | {rb["hit"]:.0%} | {rx["removed"]:.0%} | {rx["hit"]:.0%} |')
         print()
+
+    print('## Shortlist small, confirm large\n')
+    print('Score the window at a small size, keep the best 3 of 15, and choose among those at full size: three')
+    print('full-size scores per window instead of fifteen.\n')
+    print('| shortlist at | removed | hit |')
+    print('|---|---|---|')
+    for size in (213, 160, 107, 80):
+        r, h = shortlist_test(data, f'crete@{size}bil', 'crete')
+        print(f'| {size} px, confirm at 640 | {r:.0%} | {h:.0%} |')
+    print()
+
+
+def shortlist_test(data, coarse, fine, k=7, keep=3):
+    """Shortlist `keep` frames by the coarse score, then pick among them by the fine score."""
+    short, rand, hits = [], [], []
+    for cols in data.values():
+        gt, c_s, f_s = cols[GT], cols[coarse], cols[fine]
+        for c in range(k, len(gt) - k):
+            w = slice(c - k, c + k + 1)
+            g = gt[w]
+            cand = np.argsort(-c_s[w])[:keep]
+            pick = cand[int(np.argmax(f_s[w][cand]))]
+            short.append(g.max() - g[pick])
+            rand.append(g.max() - g.mean())
+            hits.append(g.max() - g[pick] <= 0.01)
+    return 1 - np.mean(short) / np.mean(rand), float(np.mean(hits))
 
 
 if __name__ == '__main__':

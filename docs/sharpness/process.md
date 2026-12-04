@@ -158,3 +158,93 @@ iPhone records by default, in 17.4. Feeding a `VideoDecoder` needs a
 demuxer: `src/lib/mp4.ts` already reads `stts`/`ctts`/`elst`; it would also
 need `stsd` (`avcC`/`hvcC`), `stsz`, `stsc`, `stco`/`co64` and `stss`.
 `browser/demux.ts` is that, in about 150 lines, and decodes the test clips.
+
+## 7. Compression, and a free hint that didn't work
+
+`bsd_codec.py` ([results](experiments/results/bsd_codec.md)) encodes each BSD
+sequence the way a phone would (H.264 and HEVC at bitrates scaled from a
+phone's 1080p30 rate, with and without B-frames, plus a starved H.264) and
+reruns the window test on the decoded frames at 320 px. The metric doesn't
+care: 77–79% in every case against 78% on the lossless frames. The median
+prefilter is part of why: blocking and ringing are small-scale.
+
+The same script asks whether the per-frame byte sizes in the MP4 index,
+readable without decoding anything, could stand in for sharpness (a frame
+with less detail should compress smaller). Ranked within frame type, the
+biggest frame in a window removes only 21–24% of a random pick's shortfall.
+Not a concept; not even a useful prior. **Dropped.**
+
+## 8. Scoring only the scene the frames share: dropped
+
+`bsd_aligned.py` ([results](experiments/results/bsd_aligned.md)) answers
+sequence 044's failure head-on: align every frame in a ±7 window to the
+middle one (phase correlation) and score only the region all of them show,
+so every frame is judged on the same content. It doesn't help (77% against
+78%): in the pans where it would matter, the shared region shrinks to a
+median of 8% of the frame, and half the windows have too little to use.
+**Dropped**; what survives from it is that comparisons should stay short
+(a few frames) when the camera is moving fast.
+
+## 9. A moving subject, a tracking pan, a soft background
+
+`synth_subject.py` ([results](experiments/results/subject.md)) builds
+15-frame windows from real BSD textures with drawn-on blur, where only the
+subject's sharpness counts:
+
+| | moving subject, steady shot | tracking pan | soft background, shake |
+|---|---|---|---|
+| whole frame (today) | 62% | 58% | 92% |
+| automatic: best 3 tiles | 41% | 74% | 89% |
+| automatic: region fixed per window | 50% | 67% | 81% |
+| user taps the subject | **70%** | **77%** | 86% |
+
+No automatic region rule wins both subject cases: picking the sharpest tiles
+finds the sharp background when the subject is the thing moving. Letting the
+user say what must be sharp (a tap) is the only option better than the whole
+frame in both subject cases, and costs a little when the whole frame shakes.
+So a region score is offered as a user's choice, never on by default.
+
+## 10. Shake or focus: not reliable enough to label
+
+`synth_blurtype.py` ([results](experiments/results/blur_type.md)) measures
+the Crété blur along 8 directions: motion blur should smear one direction and
+spare the others, defocus smears all. One threshold on the spread labels
+synthetic motion vs defocus correctly 75% of the time, and labels 89% of
+BSD's clearly shaken frames as shake. Scenes with strong straight lines look
+"directional" while sharp. A per-frame label wrong one time in four would
+mislead. **Dropped as a label.** The useful version of the same question is
+answered by the scan itself: if the score swings frame to frame the softness
+is shake and a sharper frame is near; if a whole stretch is uniformly low,
+the app can say "nothing sharper within half a second".
+
+## 11. Real hand-held clips, and a correction
+
+`rbv_analyse.py` ([results](experiments/results/handheld.md)) runs the
+validated metric over the ten 720p Real-Blurred-Videos clips. A first pass
+reported that the middle of a ±7 window was the sharpest frame only 6% of
+the time. Looking at the clips showed why that number can't be used: most
+are whip pans whose blur grows steadily, so the sharpest frame of any window
+sits at its edge, and the picture changes within half a second. The claim was
+withdrawn; BSD answers "is there a sharper frame nearby", and on BSD:
+
+- one frame either side: the current frame is within 0.01 SSIM of the
+  better neighbour only 45% of the time;
+- sharp frames recur: local peaks among the sharpest 40% come a median of
+  7 frames apart.
+
+What the clips are good for is resolution. On them, small analysis sizes
+agree less with a 1024 px score than on BSD (with the 1024 score as truth,
+512 px removes 72% of a random pick's shortfall, 320 px 59%; on BSD, half
+size removes 83% against the full-size score). Real 720p footage carries
+blur at finer scales than BSD's 640×480. A two-stage pick closes most of
+the gap:
+
+| shortlist 3 of 15 at | then confirm at full size | result |
+|---|---|---|
+| BSD 213 px | 640 px | 78% vs ground truth (79% scoring all at 640) |
+| BSD 160 px | 640 px | 75% (71% at 160 alone) |
+| clips 512 px | 1024 px | 89% of the 1024 pick's gain |
+| clips 320 px | 1024 px | 81% |
+
+So scans run small (320–512 px) and any final pick is confirmed at
+1024 px on a shortlist of three.

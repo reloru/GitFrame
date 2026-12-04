@@ -41,52 +41,64 @@ Clear pairs: frames up to 15 apart whose SSIM differs by at least 0.02 (12618 pa
 
 ## Analysis size
 
-The same window test (+/-7) with the frame shrunk before scoring. BSD is 640 px wide; a phone clip is
-1920 px (1080p) or 3840 px (4K), and camera shake spans proportionally more pixels there, so a BSD
-size of S behaves roughly like 3S on a 1080p clip and 6S on 4K. "bil" shrinks like a canvas
-drawImage (four-pixel bilinear, aliases), "box" averages the footprint.
+The same window test (+/-7) with the frame shrunk before scoring. What matters is the analysis size
+relative to the field of view: a phone frame shrunk to S px shows the same shake, in pixels, as a
+BSD frame shrunk to S px, for the same angle of shake. "bil" shrinks like a canvas drawImage
+(four-pixel bilinear, aliases), "box" averages the footprint.
 
 **crete**
 
-| BSD size | ~1080p equivalent | removed (bil) | hit (bil) | removed (box) | hit (box) |
-|---|---|---|---|---|---|
-| 640 | 1920 | 79% | 77% | (native) | |
-| 320 | 960 | 78% | 76% | 78% | 76% |
-| 213 | 639 | 75% | 72% | 73% | 71% |
-| 160 | 480 | 71% | 68% | 68% | 66% |
-| 107 | 321 | 59% | 56% | 55% | 56% |
-| 80 | 240 | 44% | 44% | 39% | 40% |
+| analysis size | removed (bil) | hit (bil) | removed (box) | hit (box) |
+|---|---|---|---|---|
+| 640 (native) | 79% | 77% | | |
+| 320 | 78% | 76% | 78% | 76% |
+| 213 | 75% | 72% | 73% | 71% |
+| 160 | 71% | 68% | 68% | 66% |
+| 107 | 59% | 56% | 55% | 56% |
+| 80 | 44% | 44% | 39% | 40% |
 
 **tenengrad_med**
 
-| BSD size | ~1080p equivalent | removed (bil) | hit (bil) | removed (box) | hit (box) |
-|---|---|---|---|---|---|
-| 640 | 1920 | 57% | 64% | (native) | |
-| 320 | 960 | 61% | 62% | 61% | 62% |
-| 213 | 639 | 57% | 58% | 54% | 57% |
-| 160 | 480 | 52% | 51% | 50% | 50% |
-| 107 | 321 | 45% | 47% | 42% | 43% |
-| 80 | 240 | 39% | 40% | 34% | 36% |
+| analysis size | removed (bil) | hit (bil) | removed (box) | hit (box) |
+|---|---|---|---|---|
+| 640 (native) | 57% | 64% | | |
+| 320 | 61% | 62% | 61% | 62% |
+| 213 | 57% | 58% | 54% | 57% |
+| 160 | 52% | 51% | 50% | 50% |
+| 107 | 45% | 47% | 42% | 43% |
+| 80 | 39% | 40% | 34% | 36% |
 
 **grad_top**
 
-| BSD size | ~1080p equivalent | removed (bil) | hit (bil) | removed (box) | hit (box) |
-|---|---|---|---|---|---|
-| 640 | 1920 | 63% | 64% | (native) | |
-| 320 | 960 | 63% | 62% | 63% | 62% |
-| 213 | 639 | 63% | 58% | 63% | 59% |
-| 160 | 480 | 62% | 57% | 61% | 58% |
-| 107 | 321 | 56% | 51% | 54% | 50% |
-| 80 | 240 | 50% | 46% | 45% | 43% |
+| analysis size | removed (bil) | hit (bil) | removed (box) | hit (box) |
+|---|---|---|---|---|
+| 640 (native) | 63% | 64% | | |
+| 320 | 63% | 62% | 63% | 62% |
+| 213 | 63% | 58% | 63% | 59% |
+| 160 | 62% | 57% | 61% | 58% |
+| 107 | 56% | 51% | 54% | 50% |
+| 80 | 50% | 46% | 45% | 43% |
 
 **lapvar_med**
 
-| BSD size | ~1080p equivalent | removed (bil) | hit (bil) | removed (box) | hit (box) |
-|---|---|---|---|---|---|
-| 640 | 1920 | 62% | 68% | (native) | |
-| 320 | 960 | 63% | 68% | 63% | 68% |
-| 213 | 639 | 64% | 65% | 64% | 65% |
-| 160 | 480 | 64% | 62% | 64% | 62% |
-| 107 | 321 | 61% | 62% | 58% | 55% |
-| 80 | 240 | 58% | 57% | 53% | 49% |
+| analysis size | removed (bil) | hit (bil) | removed (box) | hit (box) |
+|---|---|---|---|---|
+| 640 (native) | 62% | 68% | | |
+| 320 | 63% | 68% | 63% | 68% |
+| 213 | 64% | 65% | 64% | 65% |
+| 160 | 64% | 62% | 64% | 62% |
+| 107 | 61% | 62% | 58% | 55% |
+| 80 | 58% | 57% | 53% | 49% |
+
+## Shortlist small, confirm large
+
+Score the window at a small size, keep the best 3 of 15, and choose among those at full size: three
+full-size scores per window instead of fifteen.
+
+| shortlist at | removed | hit |
+|---|---|---|
+| 213 px, confirm at 640 | 78% | 76% |
+| 160 px, confirm at 640 | 75% | 75% |
+| 107 px, confirm at 640 | 66% | 64% |
+| 80 px, confirm at 640 | 60% | 59% |
 
