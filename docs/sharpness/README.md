@@ -40,9 +40,13 @@ a sharp twin (BSD, Zhong et al. 2020):
 - **Capture-time scoring is 42% of a batch run.** The real app, driven in
   headless Chromium on 100 frames of 1080p: 86 ms a frame as it is, 50 ms
   with the score taken out of `capture()`.
-- **Whole-frame scoring fails when only the subject matters.** For a
-  tracking pan, letting the user tap the subject beats the whole frame;
-  SUBJECT_SUMMARY No automatic region rule helped.
+- **Whole-frame scoring fails on a tracking pan.** Following a moving
+  subject while the background smears, the whole-frame score gets 42% of the
+  way from chance to always picking the frame with the sharpest subject;
+  scoring a box the user tapped on the subject gets 84%. For a moving subject
+  on a steady shot the tap made no measurable difference, and when the whole
+  frame shakes it does worse (83% vs 94%). No automatic region rule helped
+  without hurting another case.
 
 So the feature should stop grading frames in isolation after the fact, and
 start **pointing at the sharp frame before you grab it**, comparing only
@@ -294,9 +298,17 @@ sharpness: nothing ever changes without a tap, and undo covers the tap.
 **When grading happens.** Whenever the concept using it grades, restricted
 to the region; the target lasts for the video in memory.
 
-**Method.** A box around the tap, scored with today's metric. SUBJECT_METHOD
+**Method.** A box a third of the frame's short side, centred on the tap,
+scored with today's metric. In 200 synthetic 15-frame windows per case,
+built from real textures, it picks the frame with the sharpest subject far
+better than the whole frame on a tracking pan (84% vs 42% of the way from
+chance to perfect; the gap's 95% interval is +34 to +51 points), no
+differently for a moving subject on a steady shot (69% vs 68%, interval −8
+to +9), and worse when the whole frame shakes (83% vs 94%). So it is for
+following a subject, and never on by default. (A first run of 40 trials per
+case showed a gain for the moving subject too; with 200 it vanished.)
 Picking regions automatically was tried and failed: the sharpest tiles are
-the steady background when the subject is what moves. The target is carried
+the steady background when the subject is what moves (34–36%). The target is carried
 from frame to frame by phase correlation on 128 px copies, as in
 `experiments/bsd_aligned.py`. Peaking marks edges that are steep for their
 own contrast (slope over the 9 px local range above a fixed 0.25, i.e.
@@ -367,7 +379,8 @@ Measured and left out, so they don't come back as new ideas (details in
   whole frame (77% vs 78%); in pans the shared region shrinks to 8% of the
   frame.
 - **Automatic subject regions** (sharpest tiles, or a region fixed per
-  window). Each helped one case and hurt another.
+  window). They helped a tracking pan (64–65% vs 42%) and badly hurt a
+  moving subject on a steady shot (34–36% vs 68%).
 - **A "shake" or "focus" label per frame.** Right 75% of the time on
   synthetic blur, too often wrong to show.
 - **A learned blur model.** Considered, not built: no evidence yet that it

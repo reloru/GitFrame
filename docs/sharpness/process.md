@@ -207,6 +207,8 @@ finds the sharp background when the subject is the thing moving. Letting the
 user say what must be sharp (a tap) is the only option better than the whole
 frame in both subject cases, and costs a little when the whole frame shakes.
 So a region score is offered as a user's choice, never on by default.
+(Section 20 reruns this with 200 trials per case; the moving-subject gain
+above turned out to be noise.)
 
 ## 10. Shake or focus: not reliable enough to label
 
@@ -414,3 +416,23 @@ So every scan in the concepts moved from 320 to 512 px. It costs 17 ms a
 frame instead of 9 at 1080p (a minute of video in about 30 s instead of 16),
 and the README says 320 px is the fallback if that proves too slow on a
 phone.
+
+## 20. The subject test with enough trials
+
+Section 9's table rested on 40 trials per case, and its tap box was half the
+frame's short side while the README described a third. Rerun with 200
+trials per case, both box sizes, and a 95% bootstrap interval on each gap
+against the whole frame ([results](experiments/results/subject.md)):
+
+| | moving subject, steady shot | tracking pan | soft background, shake |
+|---|---|---|---|
+| whole frame (today) | 68% | 42% | 94% |
+| automatic regions (three rules) | 34–36% | 64–65% | 73–78% |
+| tap, box half the short side | 73% (+5, −2 to +12) | 74% (+32, +24 to +41) | 82% (−12) |
+| tap, box a third of the short side | 69% (+1, −8 to +9) | **84%** (+42, +34 to +51) | 83% (−11) |
+
+The tap's case is the tracking pan, where it is large and certain. For a
+moving subject on a steady shot the earlier +8 points were noise. When the
+whole frame shakes, the tap costs about 11 points. Concept 5 now says
+exactly that, uses the third-of-the-short-side box, and stays off by
+default.
