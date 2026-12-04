@@ -274,3 +274,61 @@ same share of every frame and say nothing about focus. On two neighbouring
 frames of a real clip it marks 4.0% and 10.7% of pixels, and the picture
 shows which parts of the soft frame survived. A plain JavaScript version
 (`browser/js_costs.mjs`) takes about 11 ms at 512×288.
+
+## 14. A learned blur model: considered, not pursued now
+
+Experimental methods were on the table, so a small learned model (a CNN that
+regresses blur from a 320 px frame, trained on blurred/sharp pairs such as
+GoPro or BSD's training split) was considered as a replacement for the Crété
+pass. Not pursued here, for three reasons:
+
+- In the decision that matters, the classical metric already lands within
+  0.01 SSIM of the sharpest frame 77% of the time, and part of the rest is
+  ground-truth noise (the sharp twins are a shorter, noisier exposure).
+  There is no measurement yet showing a model would close the gap.
+- Shipping one costs things this app has avoided: model weights served from
+  the app's origin (allowed by the CSP), and either WebAssembly, which needs
+  `'wasm-unsafe-eval'` added to `script-src`, or a hand-written JavaScript or
+  WebGPU inference path.
+- General image-quality models (aesthetic or overall quality scores) answer
+  a different question from "which of these near-identical frames is less
+  blurred".
+
+It stays an upgrade path: every concept takes a "score this small frame"
+function, so a model can replace the Crété pass behind the same interface
+if the 320 px pass turns out to be the weak link on real phone footage.
+
+## 15. The benchmarks again, on an idle machine
+
+The first decode benchmark (section 6) ran while a 4-process scoring job
+was busy, and its seek timings came out nearly twice too slow (128 ms a frame
+at 1024 px instead of 63). WebCodecs timings barely moved. Everything was
+rerun with nothing else running and section 6's table is superseded by
+[decode_bench.md](experiments/results/decode_bench.md). Per frame, 1080p:
+
+| route | no scoring | scored at 1024 | at 320 |
+|---|---|---|---|
+| seek (today) | 32 ms | 63 ms | 35 ms |
+| seek, clip with B-frames | 64 ms | 105 ms | 72 ms |
+| WebCodecs | 2.7 ms | 41 ms | 9.1 ms |
+| WebCodecs, clip with B-frames | 3.1 ms | 40 ms | 11 ms |
+
+4K: seek 97 ms at 320 px, WebCodecs 25 ms (drawing a 4K frame small is most
+of it). Seeking and scoring at 1024 px, the way frames are reached and
+judged today, against WebCodecs at 320 px: about seven times faster at
+1080p, ten with B-frames, five at 4K. The "fifteen times" in an earlier
+draft of the README came from the contaminated run and was corrected.
+
+## 16. What capture-time scoring costs a batch run
+
+`browser/batch_cost.mjs` builds the real app twice, as it is and with the
+score taken out of `capture()`, and drives each through an every-frame run
+of 100 frames of 1080p at phone size in headless Chromium, alternating:
+
+| build | ms per frame (3 runs) |
+|---|---|
+| as it is | 85, 85, 89 |
+| no capture-time score | 50, 51, 50 |
+
+The score is 42% of a batch run's time. Any concept that grades from a scan
+instead of at capture gets that back.

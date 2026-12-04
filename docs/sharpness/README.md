@@ -32,7 +32,7 @@ a sharp twin (BSD, Zhong et al. 2020):
 - **Frames can reach it about seven times faster.** Today a frame is reached
   by seeking and scored at 1024 px: 63 ms a frame in headless Chromium on a
   1080p clip, 105 ms when the clip has B-frames. Decoding with WebCodecs and
-  scoring at 320 px: 9 ms. Safari has had WebCodecs since 16.4 (HEVC since
+  scoring at 320 px: 9 ms (11 with B-frames). Safari has had WebCodecs since 16.4 (HEVC since
   17.4).
 - **Whole-frame scoring fails when only the subject matters.** For a moving
   subject on a steady shot, or a tracking pan, letting the user tap the
@@ -140,10 +140,10 @@ documentation doesn't say, version by version, whether `VideoDecoder` and
 drawing a `VideoFrame` both work inside a worker, so the worker checks for
 itself and, if either is missing, the scan runs on the main thread in short
 slices, yielding between frames as batch runs already do. Cost per frame at
-320 px: 9 ms at 1080p, 4K_LANE_COST at 4K (where drawing the big frame
-small dominates); a minute of 1080p30 in about 16 s, scanned outward from
-the playhead so the part being looked at fills first. Memory: 4 bytes a
-frame (7 KB for a minute at 30 fps). A clip the demuxer can't read
+320 px: 9 ms at 1080p, 25 ms at 4K (where drawing the big frame small
+dominates); a minute of 1080p30 in about 16 s, of 4K30 in about 45 s,
+scanned outward from the playhead so the part being looked at fills first.
+Memory: 4 bytes a frame (7 KB for a minute at 30 fps). A clip the demuxer can't read
 (fragmented MP4, WebM) or a browser without WebCodecs gets no lane; nothing
 else depends on it.
 
@@ -357,8 +357,10 @@ Under any of these the number on the tile goes, for the reason in the second
 finding above. The *Sharpest first* sort goes with it, replaced by concept
 4's filter if that is built. Capture-time scoring stays only as the source
 of a frame's score where no scan exists, so `capture()` keeps computing it
-until concept 2 makes it redundant; then it moves out of the batch-run path
-and every run gets about a third faster.
+until concept 2 makes it redundant. Then it comes out of the batch-run path,
+and that alone makes batch runs about 1.7 times faster: the real app,
+driven in headless Chromium on 100 frames of 1080p, took 86 ms a frame as it
+is and 50 ms with the score taken out of `capture()`.
 
 ## Suggested order
 

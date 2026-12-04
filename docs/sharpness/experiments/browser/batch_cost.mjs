@@ -52,10 +52,11 @@ const builds = { today: await buildVariant('today'), 'no score': await buildVari
 function serve(root) {
   const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
   const server = createServer(async (req, res) => {
-    const path = new URL(req.url, 'http://x').pathname;
+    const pathname = new URL(req.url, 'http://x').pathname;
+    const file = pathname === '/' ? 'index.html' : pathname.slice(1);
     try {
-      const data = await readFile(join(root, path === '/' ? 'index.html' : path.slice(1)));
-      res.setHeader('Content-Type', types[extname(path)] ?? 'application/octet-stream');
+      const data = await readFile(join(root, file));
+      res.setHeader('Content-Type', types[extname(file)] ?? 'application/octet-stream');
       res.end(data);
     } catch {
       res.statusCode = 404;
