@@ -5,7 +5,9 @@
     <!--
       No `user-scalable=no` and no `maximum-scale`: pinch-zoom stays available
       for accessibility. The layout simply never needs it — every control is
-      thumb-sized and the page never scrolls sideways.
+      thumb-sized and the page never scrolls sideways. Double-tap zoom is off
+      (touch-action in styles.css, a touchend guard in ui.ts), and the lock
+      button under the video turns off scrolling and pinch-zoom until tapped again.
     -->
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="dark" />
@@ -74,9 +76,24 @@
           ></video>
         </div>
 
-        <!-- Status line under the video: clip info, replaced by messages while one shows. -->
-        <div class="status" id="status-line">
-          <span class="status__meta" id="video-meta"></span>
+        <!-- Under the video: the status line (clip info, replaced by messages
+             while one shows), and the view lock at its end. -->
+        <div class="status-row">
+          <div class="status" id="status-line">
+            <span class="status__meta" id="video-meta"></span>
+          </div>
+          <button type="button" class="view-lock" id="view-lock" aria-pressed="false" aria-label="Lock the view">
+            <span class="view-lock__icon" aria-hidden="true">
+              <svg class="view-lock__open" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="4.5" y="10.5" width="15" height="10" rx="2.5" />
+                <path d="M8 10.5V7.5a4 4 0 0 1 7.6-1.7" />
+              </svg>
+              <svg class="view-lock__shut" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="4.5" y="10.5" width="15" height="10" rx="2.5" />
+                <path d="M8 10.5V7.5a4 4 0 0 1 8 0v3" />
+              </svg>
+            </span>
+          </button>
         </div>
 
         <!-- Scrubber -->
@@ -143,37 +160,41 @@
           <button type="button" class="btn btn--small" id="next-video" hidden>Next video</button>
         </div>
 
+        <!-- How the step and skip buttons move: not output, so not in Output settings. -->
+        <details class="panel" id="stepping-panel" open>
+          <summary class="panel__summary">Frame stepping</summary>
+          <div class="panel__body">
+            <div class="field">
+              <span class="field__label" id="skip-label">Skip buttons</span>
+              <div class="segmented" role="radiogroup" aria-labelledby="skip-label">
+                <button type="button" class="segmented__btn" id="skip-3" role="radio" aria-checked="false">
+                  3 frames
+                </button>
+                <button type="button" class="segmented__btn is-active" id="skip-6" role="radio" aria-checked="true">
+                  6 frames
+                </button>
+              </div>
+            </div>
+
+            <div class="field">
+              <label class="field__label" for="fps-input">
+                Frame rate <span class="field__hint" id="fps-hint">used by the frame-step buttons</span>
+              </label>
+              <div class="stepper stepper--fps">
+                <button type="button" class="stepper__btn" id="fps-prev-std" aria-label="Previous standard frame rate">«</button>
+                <button type="button" class="stepper__btn" id="fps-minus" aria-label="Lower frame rate">−</button>
+                <input type="text" inputmode="decimal" id="fps-input" class="stepper__input" value="30" />
+                <button type="button" class="stepper__btn" id="fps-plus" aria-label="Raise frame rate">+</button>
+                <button type="button" class="stepper__btn" id="fps-next-std" aria-label="Next standard frame rate">»</button>
+              </div>
+            </div>
+          </div>
+        </details>
+
         <!-- Output settings -->
         <details class="panel" id="settings-panel" open>
           <summary class="panel__summary">Output settings</summary>
           <div class="panel__body">
-            <div class="field-box">
-              <div class="field">
-                <span class="field__label" id="skip-label">Skip buttons</span>
-                <div class="segmented" role="radiogroup" aria-labelledby="skip-label">
-                  <button type="button" class="segmented__btn" id="skip-3" role="radio" aria-checked="false">
-                    3 frames
-                  </button>
-                  <button type="button" class="segmented__btn is-active" id="skip-6" role="radio" aria-checked="true">
-                    6 frames
-                  </button>
-                </div>
-              </div>
-
-              <div class="field">
-                <label class="field__label" for="fps-input">
-                  Frame rate <span class="field__hint" id="fps-hint">used by the frame-step buttons</span>
-                </label>
-                <div class="stepper stepper--fps">
-                  <button type="button" class="stepper__btn" id="fps-prev-std" aria-label="Previous standard frame rate">«</button>
-                  <button type="button" class="stepper__btn" id="fps-minus" aria-label="Lower frame rate">−</button>
-                  <input type="text" inputmode="decimal" id="fps-input" class="stepper__input" value="30" />
-                  <button type="button" class="stepper__btn" id="fps-plus" aria-label="Raise frame rate">+</button>
-                  <button type="button" class="stepper__btn" id="fps-next-std" aria-label="Next standard frame rate">»</button>
-                </div>
-              </div>
-            </div>
-
             <div class="field">
               <span class="field__label" id="format-label">Format</span>
               <div class="segmented" role="radiogroup" aria-labelledby="format-label" id="format-group"></div>

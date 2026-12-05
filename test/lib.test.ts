@@ -23,6 +23,7 @@ import {
   createSettings,
   normalizeSettings,
 } from '../src/lib/settings.js';
+import { DOUBLE_TAP_MS, DOUBLE_TAP_REACH_PX, TAP_SLOP_PX, TapTracker } from '../src/lib/taps.js';
 import {
   DEFAULT_FPS,
   MAX_FPS,
@@ -532,10 +533,12 @@ describe('settings', () => {
     expect(normalizeSettings({ mode: 'count' }).mode).toBe('count');
   });
 
-  it('keeps wide colour when asked, and standard otherwise', () => {
+  it('keeps standard colour when asked, and wide otherwise', () => {
+    expect(normalizeSettings({ colour: 'srgb' }).colour).toBe('srgb');
     expect(normalizeSettings({ colour: 'p3' }).colour).toBe('p3');
-    expect(normalizeSettings({ colour: 'cmyk' }).colour).toBe('srgb');
-    expect(normalizeSettings({}).colour).toBe('srgb');
+    expect(normalizeSettings({ colour: 'cmyk' }).colour).toBe('p3');
+    expect(normalizeSettings({}).colour).toBe('p3');
+    expect(DEFAULT_SETTINGS.colour).toBe('p3');
   });
 
   it('keeps every-frame mode when asked', () => {
@@ -554,5 +557,72 @@ describe('settings', () => {
     });
     expect(normalizeSettings({}).rangeStart).toBe(0);
     expect(normalizeSettings({}).rangeEnd).toBe(0);
+  });
+});
+
+describe('TapTracker', () => {
+  const at = (x: number, y = 100) => ({ x, y });
+  /** One finger down at `from` at time `t`, up at `to` `held` ms later. */
+  const tap = (taps: TapTracker, t: number, from = at(100), to = from, held = 60): boolean => {
+    taps.start(1, from, t);
+    return taps.end(0, to, t + held);
+  };
+
+  it('calls a quick second tap in the same place a double tap, and a lone tap not', () => {
+    const taps = new TapTracker();
+    expect(tap(taps, 0)).toBe(false);
+    expect(tap(taps, 60 + DOUBLE_TAP_MS)).toBe(true);
+  });
+
+  it('keeps calling a run of quick taps double, each against the one before', () => {
+    const taps = new TapTracker();
+    tap(taps, 0);
+    expect(tap(taps, 200)).toBe(true);
+    expect(tap(taps, 400)).toBe(true);
+  });
+
+  it('needs the second tap to start soon after the first ends', () => {
+    const taps = new TapTracker();
+    tap(taps, 0);
+    expect(tap(taps, 60 + DOUBLE_TAP_MS + 1)).toBe(false);
+  });
+
+  it('needs the second tap near the first', () => {
+    const taps = new TapTracker();
+    tap(taps, 0, at(100));
+    const far = 100 + DOUBLE_TAP_REACH_PX + 1;
+    expect(tap(taps, 200, at(far))).toBe(false);
+    expect(tap(taps, 400, at(far + DOUBLE_TAP_REACH_PX))).toBe(true);
+  });
+
+  it('does not count a drag as a tap, either side of a tap', () => {
+    const taps = new TapTracker();
+    tap(taps, 0);
+    expect(tap(taps, 200, at(100), at(100 + TAP_SLOP_PX + 1))).toBe(false);
+    // The drag broke the run: the next quick tap is a first tap again.
+    expect(tap(taps, 400, at(100 + TAP_SLOP_PX + 1))).toBe(false);
+    expect(tap(taps, 500, at(100), at(100 + TAP_SLOP_PX))).toBe(true);
+  });
+
+  it('ignores touches with more than one finger, and a lift that leaves fingers down', () => {
+    const taps = new TapTracker();
+    tap(taps, 0);
+    taps.start(2, at(100), 100);
+    expect(taps.end(1, at(100), 150)).toBe(false);
+    expect(taps.end(0, at(100), 160)).toBe(false);
+    // The pinch broke the run.
+    expect(tap(taps, 200)).toBe(false);
+    taps.start(1, at(100), 300);
+    expect(taps.end(1, at(100), 350)).toBe(false);
+  });
+
+  it('ignores a touch whose position is missing', () => {
+    const taps = new TapTracker();
+    tap(taps, 0);
+    taps.start(1, undefined, 100);
+    expect(taps.end(0, at(100), 150)).toBe(false);
+    tap(taps, 200);
+    taps.start(1, at(100), 300);
+    expect(taps.end(0, undefined, 350)).toBe(false);
   });
 });

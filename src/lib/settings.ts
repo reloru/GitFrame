@@ -33,7 +33,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   formatId: DEFAULT_FORMAT_ID,
   quality: DEFAULT_QUALITY,
   maxEdge: DEFAULT_MAX_EDGE,
-  colour: 'srgb' as ColourMode,
+  colour: 'p3' as ColourMode,
   fps: DEFAULT_FPS,
   mode: 'interval' as ExtractMode,
   intervalSeconds: 1,
@@ -62,7 +62,7 @@ export function normalizeSettings(input: unknown): Settings {
     formatId: typeof raw.formatId === 'string' ? raw.formatId : DEFAULT_SETTINGS.formatId,
     quality: clamp(toNumber(raw.quality, DEFAULT_QUALITY), MIN_QUALITY, MAX_QUALITY),
     maxEdge: Math.max(0, Math.floor(toNumber(raw.maxEdge, DEFAULT_MAX_EDGE))),
-    colour: raw.colour === 'p3' ? 'p3' : 'srgb',
+    colour: raw.colour === 'srgb' || raw.colour === 'p3' ? raw.colour : DEFAULT_SETTINGS.colour,
     fps: normalizeFps(toNumber(raw.fps, DEFAULT_FPS)),
     mode: raw.mode === 'count' || raw.mode === 'every-frame' ? raw.mode : 'interval',
     intervalSeconds: clamp(

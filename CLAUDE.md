@@ -75,6 +75,16 @@ Worker.
   only a click may play, which `wake()` needs). Deletes go through
   `store.take` and an undo bar; their object URLs are revoked only when the
   undo window ends (`finishUndo`).
+- Double-tap zoom is off: `touch-action: manipulation` on `html, body`, plus a
+  `touchend` guard in `ui.ts` (`TapTracker`, `src/lib/taps.ts`) that cancels a
+  quick second tap and re-sends its click with `detail: 1`, so `holdToRepeat`
+  ignores it after a press that stepped. Text fields and sliders keep their
+  touches. Pinch-zoom stays on unless the user turns on the view lock
+  (`#view-lock`): it puts `is-view-locked` on `html` (not `body.is-locked`,
+  which the frame viewer owns) and cancels drags (except on sliders), pinches
+  and ctrl-wheel. A document listener that cancels needs `{ passive: false }`.
+- Wide (P3) colour is the default where `supportsWideColour` says the browser
+  can draw it; elsewhere `settings.colour` is set to `srgb` at start.
 - Behaviour on iOS Safari cannot be tested here. Chromium via Playwright is the
   nearest check; say so when a change depends on Safari specifics.
 - `package.json` overrides `minimatch` to 11.x under

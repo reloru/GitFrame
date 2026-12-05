@@ -47,13 +47,13 @@ describe('videoKeyFor', () => {
 
 describe('outputSignature', () => {
   it('changes with every setting that changes the bytes produced', () => {
-    const base = createSettings();
+    const base = createSettings({ colour: 'srgb' });
     const signature = outputSignature(base);
 
-    expect(outputSignature(createSettings())).toBe(signature);
-    expect(outputSignature(createSettings({ formatId: 'png' }))).not.toBe(signature);
-    expect(outputSignature(createSettings({ maxEdge: 720 }))).not.toBe(signature);
-    expect(outputSignature(createSettings({ quality: 0.5 }))).not.toBe(signature);
+    expect(outputSignature(createSettings({ colour: 'srgb' }))).toBe(signature);
+    expect(outputSignature(createSettings({ colour: 'srgb', formatId: 'png' }))).not.toBe(signature);
+    expect(outputSignature(createSettings({ colour: 'srgb', maxEdge: 720 }))).not.toBe(signature);
+    expect(outputSignature(createSettings({ colour: 'srgb', quality: 0.5 }))).not.toBe(signature);
     expect(outputSignature(createSettings({ colour: 'p3' }))).not.toBe(signature);
     // Standard colour adds nothing, so older signatures still match.
     expect(signature.endsWith(':p3')).toBe(false);
