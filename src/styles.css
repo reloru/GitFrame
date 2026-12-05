@@ -1109,10 +1109,10 @@ main {
   flex: 2 1 0;
 }
 
+/* A full-width outlined button at the very end, apart from the bar's Delete. */
 .gallery-clear {
-  align-self: center;
-  color: var(--danger);
-  border-color: transparent;
+  width: 100%;
+  margin-top: 4px;
 }
 
 /* ------------------------------------------------------------------ */
