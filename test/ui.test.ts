@@ -584,19 +584,37 @@ describe('settings', () => {
 });
 
 describe('layout', () => {
-  it('orders the workspace video, playback, grab, output settings, batch extraction', () => {
+  it('orders the workspace video, playback, grab, frame stepping, output settings, batch extraction', () => {
     setup();
     const ids = [...document.querySelectorAll('#workspace > *')].map((n) => n.id || n.className);
     const at = (id: string) => ids.indexOf(id);
-    expect(at('grab-btn')).toBeLessThan(at('settings-panel'));
+    expect(at('grab-btn')).toBeLessThan(at('stepping-panel'));
+    expect(at('stepping-panel')).toBeLessThan(at('settings-panel'));
     expect(at('settings-panel')).toBeLessThan(at('auto-panel'));
     // Choose videos and Next video sit right under Grab, not inside the settings.
     expect(at('video-switch')).toBe(at('grab-btn') + 1);
     const settingsPanel = document.getElementById('settings-panel')!;
     expect(settingsPanel.contains(document.getElementById('change-video'))).toBe(false);
     expect(settingsPanel.contains(document.getElementById('next-video'))).toBe(false);
+    // The skip size and frame rate move the step buttons; they are not output.
+    const steppingPanel = document.getElementById('stepping-panel')!;
+    for (const id of ['skip-3', 'skip-6', 'fps-input', 'fps-plus']) {
+      expect(steppingPanel.contains(document.getElementById(id))).toBe(true);
+      expect(settingsPanel.contains(document.getElementById(id))).toBe(false);
+    }
+    expect((steppingPanel as HTMLDetailsElement).open).toBe(true);
     expect((document.getElementById('settings-panel') as HTMLDetailsElement).open).toBe(true);
     expect((document.getElementById('auto-panel') as HTMLDetailsElement).open).toBe(false);
+  });
+
+  it('puts the view lock under the video, above the playback controls', () => {
+    setup();
+    const lock = document.getElementById('view-lock')!;
+    const transport = document.querySelector('.transport')!;
+    expect(lock.compareDocumentPosition(transport) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(document.getElementById('video')!.compareDocumentPosition(lock) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Outside the status line, so a message there never covers it.
+    expect(document.getElementById('status-line')!.contains(lock)).toBe(false);
   });
 
   it('keeps Delete and Download in the gallery instead of pinned over the controls', () => {
@@ -916,9 +934,17 @@ describe('colour', () => {
     const h = setup({ duration: 10 });
     await h.loadVideo();
     expect(h.el('colour-field').hidden).toBe(true);
+    // Frames there are standard colour, and the settings say so.
+    expect(h.app.settings.colour).toBe('srgb');
+    // Asking the canvas whether it can draw wide colour is not a capture.
+    h.canvas.colourSpaces.length = 0;
+    h.click('grab-btn');
+    await h.app.whenIdle();
+    expect(h.canvas.colourSpaces.length).toBeGreaterThan(0);
+    expect(h.canvas.colourSpaces.every((space) => space === undefined)).toBe(true);
   });
 
-  it('offers wide colour where supported, without making a second copy of a frame', async () => {
+  it('starts on wide colour where supported, and standard does not make a second copy of a frame', async () => {
     mountMarkup(document);
     const canvas = new FakeCanvas({ wideColour: true });
     const video = document.getElementById('video') as HTMLVideoElement;
@@ -935,7 +961,9 @@ describe('colour', () => {
     const field = document.getElementById('colour-field')!;
     expect(field.hidden).toBe(false);
     const [standard, wide] = [...document.getElementById('colour-group')!.querySelectorAll('button')];
-    expect(standard!.getAttribute('aria-checked')).toBe('true');
+    expect(wide!.getAttribute('aria-checked')).toBe('true');
+    expect(standard!.getAttribute('aria-checked')).toBe('false');
+    expect(app.settings.colour).toBe('p3');
     const input = document.getElementById('file-input') as HTMLInputElement;
     setFiles(input, [new File(['data'], 'clip.mp4', { type: 'video/mp4' })]);
     input.dispatchEvent(new Event('change'));
@@ -943,13 +971,14 @@ describe('colour', () => {
     media.emitMetadata();
     await tick();
 
+    canvas.colourSpaces.length = 0;
     document.getElementById('grab-btn')!.click();
     await app.whenIdle();
-    expect(canvas.colourSpaces.at(-2)).toBeUndefined();
+    expect(canvas.colourSpaces).toContain('display-p3');
 
-    wide!.click();
-    expect(wide!.getAttribute('aria-checked')).toBe('true');
-    expect(app.settings.colour).toBe('p3');
+    standard!.click();
+    expect(standard!.getAttribute('aria-checked')).toBe('true');
+    expect(app.settings.colour).toBe('srgb');
     canvas.colourSpaces.length = 0;
     document.getElementById('grab-btn')!.click();
     await app.whenIdle();
@@ -960,7 +989,7 @@ describe('colour', () => {
     app.destroy();
   });
 
-  it('captures in Display P3 once wide colour is chosen', async () => {
+  it('captures in standard colour once standard is chosen', async () => {
     mountMarkup(document);
     const canvas = new FakeCanvas({ wideColour: true });
     const media = patchVideo(document.getElementById('video') as HTMLVideoElement);
@@ -979,11 +1008,12 @@ describe('colour', () => {
     media.setDuration(10);
     media.emitMetadata();
     await tick();
-    [...document.getElementById('colour-group')!.querySelectorAll('button')][1]!.click();
+    [...document.getElementById('colour-group')!.querySelectorAll('button')][0]!.click();
     canvas.colourSpaces.length = 0;
     document.getElementById('grab-btn')!.click();
     await app.whenIdle();
-    expect(canvas.colourSpaces).toContain('display-p3');
+    expect(canvas.colourSpaces.length).toBeGreaterThan(0);
+    expect(canvas.colourSpaces.every((space) => space === undefined)).toBe(true);
     expect(app.store.count).toBe(1);
     app.destroy();
   });

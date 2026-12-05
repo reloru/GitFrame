@@ -26,6 +26,7 @@ import {
 } from '../lib/settings.js';
 import { bySharpness } from '../lib/sharpness.js';
 import { FrameStore, type Frame } from '../lib/store.js';
+import { TapTracker } from '../lib/taps.js';
 import {
   type FrameTimeline,
   clamp,
@@ -90,6 +91,11 @@ const HOLD_DELAY_MS = 400;
 const HOLD_REPEAT_MS = 90;
 /** How long a toast stays up. */
 const TOAST_MS = 2600;
+/**
+ * Where the double-tap guard leaves the touch alone: cancelling it there would
+ * also cancel focusing a field or dragging a slider.
+ */
+const KEEPS_ITS_TOUCH = 'input, textarea, select, [contenteditable]';
 
 /** Where a captured frame sits in its clip. */
 type FramePosition = Pick<Frame, 'frameTime' | 'frameIndex' | 'frameCount'>;
@@ -156,6 +162,7 @@ export function createApp(deps: UiDeps): AppHandle {
     video: must<HTMLVideoElement>(doc, 'video'),
     videoMeta: must<HTMLElement>(doc, 'video-meta'),
     statusLine: must<HTMLElement>(doc, 'status-line'),
+    viewLock: must<HTMLButtonElement>(doc, 'view-lock'),
     scrub: must<HTMLInputElement>(doc, 'scrub'),
     timeCurrent: must<HTMLElement>(doc, 'time-current'),
     frameCount: must<HTMLButtonElement>(doc, 'frame-count'),
@@ -288,9 +295,10 @@ export function createApp(deps: UiDeps): AppHandle {
     target: EventTarget,
     type: K,
     handler: (event: Event) => void,
+    options?: AddEventListenerOptions,
   ): void {
-    target.addEventListener(type, handler);
-    cleanups.push(() => target.removeEventListener(type, handler));
+    target.addEventListener(type, handler, options);
+    cleanups.push(() => target.removeEventListener(type, handler, options));
   }
 
   /* ---------------------------------------------------------------- */
@@ -394,11 +402,12 @@ export function createApp(deps: UiDeps): AppHandle {
   );
 
   /**
-   * Wide (Display P3) colour is offered only where the browser can draw it;
+   * Wide (Display P3) colour is the default where the browser can draw it;
    * elsewhere the field stays hidden and frames are standard colour.
    */
   const wideColour = supportsWideColour(deps.createCanvas);
   el.colourField.hidden = !wideColour;
+  if (!wideColour) settings.colour = 'srgb';
   const syncColourButtons = buildSegmented(
     el.colourGroup,
     [
@@ -2173,9 +2182,100 @@ export function createApp(deps: UiDeps): AppHandle {
   });
 
   /* ---------------------------------------------------------------- */
+  /* Double taps and the view lock                                     */
+  /* ---------------------------------------------------------------- */
+
+  /**
+   * The second tap of a double tap is cancelled, so the browser can't read the
+   * pair as double-tap-to-zoom (touch-action in styles.css covers most of the
+   * page, not all of it on iOS). Cancelling a touchend also cancels the click
+   * it would end with, so that click is sent on by hand: the tap still does
+   * what a tap does. Listeners on the document are passive unless told
+   * otherwise, and a passive one can't cancel.
+   */
+  const taps = new TapTracker();
+  const firstPoint = (list: TouchList | undefined): { x: number; y: number } | undefined => {
+    const touch = list?.[0];
+    return touch ? { x: touch.clientX, y: touch.clientY } : undefined;
+  };
+  on(
+    doc,
+    'touchstart',
+    (event) => {
+      const touch = event as TouchEvent;
+      taps.start(touch.touches?.length ?? 0, firstPoint(touch.changedTouches), now());
+    },
+    { capture: true, passive: true },
+  );
+  on(
+    doc,
+    'touchend',
+    (event) => {
+      const touch = event as TouchEvent;
+      const double = taps.end(touch.touches?.length ?? 0, firstPoint(touch.changedTouches), now());
+      if (!double || event.defaultPrevented || !event.cancelable) return;
+      const target = event.target as Element | null;
+      if (!target || typeof target.closest !== 'function' || target.closest(KEEPS_ITS_TOUCH)) return;
+      event.preventDefault();
+      if (target.closest('button')?.matches(':disabled')) return;
+      target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, composed: true, detail: 1 }));
+    },
+    { passive: false },
+  );
+
+  /**
+   * The lock under the video: while it is on, the page neither scrolls nor
+   * zooms. styles.css sets touch-action: none and overflow: hidden on the page;
+   * these cancel what that leaves through. Kept for the session only.
+   */
+  let viewLocked = false;
+  const cancel = (event: Event): void => {
+    if (event.cancelable) event.preventDefault();
+  };
+  const lockListeners: ReadonlyArray<readonly [string, (event: Event) => void]> = [
+    [
+      'touchmove',
+      (event) => {
+        const target = event.target as Element | null;
+        // One finger on the scrubber or the quality slider drags the slider.
+        const onSlider = typeof target?.closest === 'function' && target.closest('input[type="range"]') !== null;
+        if (onSlider && ((event as TouchEvent).touches?.length ?? 0) < 2) return;
+        cancel(event);
+      },
+    ],
+    // Safari's pinch.
+    ['gesturestart', cancel],
+    ['gesturechange', cancel],
+    // A trackpad pinch arrives as a wheel event with ctrlKey set.
+    [
+      'wheel',
+      (event) => {
+        if ((event as WheelEvent).ctrlKey) cancel(event);
+      },
+    ],
+  ];
+
+  function setViewLock(locked: boolean): void {
+    viewLocked = locked;
+    for (const [type, handler] of lockListeners) {
+      if (locked) doc.addEventListener(type, handler, { passive: false });
+      else doc.removeEventListener(type, handler);
+    }
+    doc.documentElement.classList.toggle('is-view-locked', locked);
+    el.viewLock.setAttribute('aria-pressed', locked ? 'true' : 'false');
+  }
+
+  on(el.viewLock, 'click', () => {
+    setViewLock(!viewLocked);
+    toast(viewLocked ? 'View locked — no scrolling or zooming' : 'View unlocked');
+  });
+  cleanups.push(() => setViewLock(false));
+
+  /* ---------------------------------------------------------------- */
   /* Init                                                              */
   /* ---------------------------------------------------------------- */
 
+  setViewLock(false);
   renderSettings();
   renderGallery(store.all);
 

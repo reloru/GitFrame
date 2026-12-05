@@ -49,6 +49,24 @@ body {
   overflow-x: hidden;
   overflow-x: clip;
   max-width: 100%;
+  /* No double-tap zoom anywhere (pinch-zoom stays). On html as well as body:
+     WebKit applies it to everything below the element it is set on. Its
+     double-tap check misses some positioned elements (WebKit bug 218015), so
+     ui.ts also cancels the second tap of a double tap. */
+  touch-action: manipulation;
+}
+
+/* The view lock (#view-lock): no scrolling and no zooming until it is tapped
+   again. Set on html and body, touch-action: none holds for every element
+   below them; ui.ts also cancels pinches and drags, except on sliders. */
+html.is-view-locked {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+html.is-view-locked,
+html.is-view-locked body {
+  touch-action: none;
 }
 
 body {
@@ -58,8 +76,6 @@ body {
   min-height: 100dvh;
   padding-left: var(--safe-l);
   padding-right: var(--safe-r);
-  /* Kills the iOS double-tap-to-zoom delay across the whole app. */
-  touch-action: manipulation;
   -webkit-text-size-adjust: 100%;
   -webkit-tap-highlight-color: transparent;
 }
@@ -319,12 +335,21 @@ main {
   background: #000;
 }
 
-/* One line under the video. The clip info sits in it; a message (.toast--inline)
-   shares the same grid cell and, while shown, covers the info, so nothing else
-   moves or is hidden. */
+/* One line under the video: the status line, then the view lock at its end. */
+.status-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: -10px;
+}
+
+/* The clip info sits in the status line; a message (.toast--inline) shares the
+   same grid cell and, while shown, covers the info, so nothing else moves or
+   is hidden. */
 .status {
   display: grid;
-  margin-top: -10px;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .status > * {
@@ -337,6 +362,67 @@ main {
   font-size: 12px;
   padding: 3px 2px;
   font-variant-numeric: tabular-nums;
+}
+
+/* A 48px target around a small padlock. The negative margins keep the line as
+   short as the clip info; position: relative keeps the few pixels of target
+   that reach up to the video above the video's own layer. */
+.view-lock {
+  -webkit-appearance: none;
+  appearance: none;
+  position: relative;
+  flex: 0 0 auto;
+  width: 48px;
+  height: 48px;
+  margin: -12px -6px -12px 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.view-lock__icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.view-lock[aria-pressed='true'] {
+  color: #fff;
+}
+
+.view-lock[aria-pressed='true'] .view-lock__icon {
+  background: var(--primary);
+  border-color: var(--primary);
+}
+
+.view-lock[aria-pressed='true'] .view-lock__open,
+.view-lock[aria-pressed='false'] .view-lock__shut {
+  display: none;
+}
+
+.view-lock:active .view-lock__icon {
+  transform: scale(0.94);
+}
+
+.view-lock:focus-visible {
+  outline: none;
+}
+
+.view-lock:focus-visible .view-lock__icon {
+  outline: 3px solid var(--primary);
+  outline-offset: 2px;
 }
 
 /* ------------------------------------------------------------------ */
@@ -550,15 +636,6 @@ main {
   gap: 8px;
 }
 
-.field-box {
-  display: flex;
-  flex-direction: column;
-  gap: var(--gap);
-  padding: var(--pad);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-}
-
 .field__label {
   font-size: 15px;
   font-weight: 600;
@@ -652,10 +729,17 @@ main {
   color: var(--danger);
 }
 
-/* "Choose videos" and, when several were picked, "Next video", side by side under Grab. */
+/* A little more room between the step buttons and Grab than between other controls. */
+#grab-btn {
+  margin-top: 8px;
+}
+
+/* "Choose videos" and, when several were picked, "Next video", side by side
+   under Grab and set well apart from it. */
 .video-switch {
   display: flex;
   gap: 8px;
+  margin-top: 16px;
 }
 
 .video-switch .btn {

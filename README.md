@@ -33,8 +33,11 @@ The mobile requirements drove most of the design:
   fields are paired with 56px steppers rather than the unusable native spinners.
 - **No zoom surprises.** Pinch-zoom stays enabled for accessibility, but the
   layout never needs it: nothing overflows horizontally, and every input is 16px+
-  so iOS Safari doesn't zoom the page when a field takes focus. Heights use
-  `dvh`, so the browser's collapsing chrome can't clip the controls.
+  so iOS Safari doesn't zoom the page when a field takes focus. Double-tapping
+  never zooms, so quick taps on the step buttons only step. The padlock under
+  the video locks the view: no scrolling and no zooming until it is tapped
+  again (the scrubber still drags). Heights use `dvh`, so the browser's
+  collapsing chrome can't clip the controls.
 - **No hanging screens.** Extraction yields to the event loop between frames, so
   the UI keeps painting and **Stop** stays live throughout. Every seek has a
   deadline, so one undecodable frame can't wedge a run — it's recorded as skipped
@@ -44,7 +47,8 @@ The mobile requirements drove most of the design:
 ## Features
 
 - Frame-accurate stepping: ±1 frame, and ±6 or ±3 frames on the outer buttons
-  (6 by default; the choice holds when you switch videos). Hold any of them to
+  (6 by default; the choice holds when you switch videos, and sits with the
+  frame rate under Frame stepping). Hold any of them to
   keep stepping, or swipe sideways on the video to step one frame. Tap the
   frame counter to type a frame number and go straight there. For MP4 and MOV
   files the steps follow the time the file records for every frame, so a
@@ -65,9 +69,9 @@ The mobile requirements drove most of the design:
   settings) moves on to the next frame instead, and from the last frame back
   to the first; batch runs leave out frames already grabbed
 - PNG, JPG, or WebP output with a quality slider and longest-edge downscaling
-- Standard or wide (Display P3) colour, where the browser supports it: wide
-  keeps more of the colour phone videos record, and the saved file carries a
-  Display P3 profile
+- Wide (Display P3) colour by default where the browser supports it, or
+  standard: wide keeps more of the colour phone videos record, and the saved
+  file carries a Display P3 profile. Elsewhere frames are standard colour
 - Pick several videos at once from Photos or Files; Next video (under Grab)
   loads the next one, round to the first after the last. The gallery keeps
   every video's frames together, videos in the order you picked them, each
