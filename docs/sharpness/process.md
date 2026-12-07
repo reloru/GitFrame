@@ -456,3 +456,70 @@ windows already tie for the top score after rounding).
 So the "today's metric is the best candidate" finding holds for heavy
 camera shake only. The README now says so up front, and the concepts are on
 hold until a measure is shown to work on real phone clips.
+
+## 22. A test built from the owner's own clip: the rules, set first
+
+The owner sent a clip to test against: 25 s, 416×752 portrait, 24 fps,
+H.264 High at 4.8 Mbit/s with B-frames (600 frames: 4 I, 171 P, 425 B).
+It is AI-generated, not phone footage: a swirling neon background, then a
+dancing cartoon character whose hands, sleeves and hair smear on fast
+moves. It is not committed; the scripts take its path.
+
+Today's metric on it spans 53–68 over the clip, but from one frame to the
+next it mostly follows the encoder, not blur. Each frame's score minus the
+mean of its two neighbours averages +0.65 on P-frames and −0.26 on
+B-frames, and that frame-to-frame swing correlates 0.63 with the frame's
+size in bytes. The visible softness (a smeared hand two frames before a
+crisp one) moves the score less than the frame type does. That is the
+owner's 54–56 complaint seen from the other side: the number does move,
+just not with what the eye sees.
+
+So any measure has to pass a test where compression varies the way it does
+in a real file. The rules, written before any candidate was scored:
+
+**Synthetic set (exact truth, real content, real compression).** Every frame
+of the clip gets an added blur level drawn at random from 0, 1, 2 and 3 px,
+applied *before* re-encoding the whole 600-frame sequence with the source's
+settings (libx264 High, 4.84 Mbit/s, B-frames on, 24 fps), so neighbouring
+frames differ in content, frame type and blur, as in a real file. Two
+versions: *shake*, a straight motion blur over the whole frame in a random
+direction; *subject*, the same blur inside a soft-edged ellipse covering
+about a fifth of the frame, held for 12-frame stretches, the rest
+untouched. Tests, on the decoded frames:
+
+- *pairs*: every two frames 1–3 apart with different blur levels; the share
+  where the less blurred one scores higher (a tie counts half), by level gap;
+- *window*: for each ±3 window, how often the top-scoring frame has the
+  window's lowest blur level, against chance;
+- *frame type*: frames 1–3 apart with the same blur level, one P and one B;
+  the share where the P-frame scores higher. A measure blind to compression
+  lands near 50%.
+
+**Real labels.** 60 neighbouring pairs (45 from the dance, frames 420–600;
+15 from the background-only part, frames 100–380), shown side by side at
+2× in a random left/right order and labelled *left sharper*, *right
+sharper* or *no visible difference* before any candidate was computed.
+Scored on the pairs with a visible difference.
+
+**BSD.** The ±7 window test of section 4, so a new measure can't win here by
+losing heavy camera shake.
+
+**Candidates.** Today's metric (with and without its median), Laplacian
+variance, Tenengrad, today's metric on the sharpest tenth of 64 px blocks,
+and contrast-normalised edge steepness from section 13 (slope over the
+local 9 px range at edge pixels), as the share of edge pixels above 0.25
+and as a high percentile of the ratio. Parameters may be tuned on the shake
+set only; the subject set, the labels and BSD are held out.
+
+**Bar to replace today's metric.** A candidate replaces it only if all hold:
+
+1. pairs at a 1 px gap: at least 5 points above today's metric on both the
+   shake and the subject set, and no lower at 2 and 3 px;
+2. frame type: 40–60%;
+3. real labels: at least 75%, and at least today's metric;
+4. BSD window test: removes at least 76% of a random pick's shortfall
+   (today: 79%);
+5. cost in JavaScript at 1024 px: at most twice today's.
+
+If none clears the bar, the result is reported as it stands and today's
+metric stays.
