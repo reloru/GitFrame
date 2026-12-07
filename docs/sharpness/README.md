@@ -61,6 +61,14 @@ So the next measure to test is one that compares the same region across
 neighbouring frames (concept 1's frame source), with these scripts as the
 harness.
 
+**Most of the owner's clips are AI-generated** ([process.md](process.md)
+section 25). That makes BSD's camera shake a side check rather than a veto
+(the decision above stands without it), and it changes what "softer" means:
+22 of the 25 clearly different pairs came down to the face, a warped or
+smeared face on one frame and a well-rendered one on the next. A sharpness
+score can't see that; picking the best frame of a generated clip needs a
+face-aware measure, tested on several generated clips.
+
 ## What the measurements say (on BSD's heavy camera shake)
 
 Today every captured frame gets one whole-picture blur score (Crété et al.,

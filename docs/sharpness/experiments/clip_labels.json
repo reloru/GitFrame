@@ -123,14 +123,16 @@
 "b": 429,
 "sharper": 428,
 "strength": 2,
-"kind": "dance"
+"kind": "dance",
+"reason": "face"
 },
 {
 "a": 432,
 "b": 433,
 "sharper": 433,
 "strength": 2,
-"kind": "dance"
+"kind": "dance",
+"reason": "hair and hands"
 },
 {
 "a": 436,
@@ -256,14 +258,16 @@
 "b": 505,
 "sharper": 505,
 "strength": 2,
-"kind": "dance"
+"kind": "dance",
+"reason": "face"
 },
 {
 "a": 508,
 "b": 509,
 "sharper": 508,
 "strength": 2,
-"kind": "dance"
+"kind": "dance",
+"reason": "face"
 },
 {
 "a": 512,
@@ -277,7 +281,8 @@
 "b": 517,
 "sharper": 517,
 "strength": 2,
-"kind": "dance"
+"kind": "dance",
+"reason": "face"
 },
 {
 "a": 520,
@@ -291,7 +296,8 @@
 "b": 525,
 "sharper": 525,
 "strength": 2,
-"kind": "dance"
+"kind": "dance",
+"reason": "hand"
 },
 {
 "a": 528,
@@ -319,7 +325,8 @@
 "b": 541,
 "sharper": 540,
 "strength": 2,
-"kind": "dance"
+"kind": "dance",
+"reason": "face"
 },
 {
 "a": 544,
@@ -347,7 +354,8 @@
 "b": 557,
 "sharper": 557,
 "strength": 2,
-"kind": "dance"
+"kind": "dance",
+"reason": "face"
 },
 {
 "a": 560,
@@ -375,14 +383,16 @@
 "b": 573,
 "sharper": 573,
 "strength": 2,
-"kind": "dance"
+"kind": "dance",
+"reason": "face"
 },
 {
 "a": 576,
 "b": 577,
 "sharper": 577,
 "strength": 2,
-"kind": "dance"
+"kind": "dance",
+"reason": "face"
 },
 {
 "a": 580,
@@ -396,21 +406,24 @@
 "b": 585,
 "sharper": 585,
 "strength": 2,
-"kind": "dance"
+"kind": "dance",
+"reason": "face"
 },
 {
 "a": 588,
 "b": 589,
 "sharper": 589,
 "strength": 2,
-"kind": "dance"
+"kind": "dance",
+"reason": "face"
 },
 {
 "a": 592,
 "b": 593,
 "sharper": 592,
 "strength": 2,
-"kind": "dance"
+"kind": "dance",
+"reason": "face"
 },
 {
 "a": 596,
