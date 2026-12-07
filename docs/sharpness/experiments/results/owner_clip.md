@@ -107,7 +107,9 @@ of that P/B difference over the median 1 px blur effect on the same frames.
 ## Real labels
 
 Neighbouring pairs from the dance, judged side by side at full size in a
-random left/right order before the measures were looked at. Share where
+random left/right order before any measure was scored on them. Every
+judgement is Claude's (the model doing this work), the only rater: one
+rater's view standing in for the owner's eye, not people agreeing. Share where
 the measure scores the visibly sharper frame higher; 95% bootstrap interval
 in brackets; *clear* is the subset judged clearly, not just slightly,
 sharper.
@@ -156,3 +158,13 @@ depends on the mix the pairs were drawn with.
 |---|---|---|
 | today (Crété) | 77% | 79% |
 | LoG energy σ = 1 | 67% | 61% |
+
+Why the pick loses here; checks, not candidates:
+
+| measure | pick within 0.01 SSIM | shortfall removed |
+|---|---|---|
+| LoG σ = 1 after today's 3×3 median | 68% | 59% |
+| LoG σ = 1 over LoG σ = 2 | 55% | 44% |
+| LoG energy σ = 2 | 64% | 61% |
+| LoG energy σ = 3 | 62% | 62% |
+| second-derivative energy along the weaker axis | 73% | 71% |

@@ -34,7 +34,9 @@ phone footage; [process.md](process.md) sections 22–24,
 [results](experiments/results/owner_clip.md)) now checks a measure three
 ways: known blur added *before* re-encoding the real clip with its own
 settings; the same picture encoded as a P-frame and as a B-frame; and blind
-judgements of which of two neighbouring frames looks sharper. What it found:
+judgements of which of two neighbouring frames looks sharper (150 pairs,
+all judged by Claude as the only rater, standing in for the owner's eye).
+What it found:
 
 - Today's score moves from frame to frame mostly with the encoder: P-frames
   score above their neighbours, B-frames below (correlation 0.63 with frame
@@ -47,7 +49,9 @@ judgements of which of two neighbouring frames looks sharper. What it found:
 - Twenty-four other single-frame measures were tried. The best on the clip
   (Laplacian-of-Gaussian energy) beat today's on every synthetic test and
   halved its sensitivity to compression, but tied it on fresh blind labels
-  and lost heavy camera shake on BSD (61% vs 79%). **Today's metric stays.**
+  and lost heavy camera shake on BSD (61% vs 79%), mostly because it sums
+  both directions where today's judges the blurrier one. **Today's metric
+  stays.**
 - Label tests need many more pairs (over 100 with a visible difference)
   and must be balanced by frame type: two label sets from the same clip
   gave today's score 56% and 80%, because one was nearly all B-frame pairs

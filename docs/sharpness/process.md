@@ -605,10 +605,36 @@ Run once, after section 23 was committed
 Against section 23's bar it fails two rules: it does not beat today's
 metric on the fresh labels (a tie, and worse on the clear pairs), and on
 BSD it removes 61% of a random pick's shortfall where the floor is 76%.
-That BSD loss is the one section 4 measured for Laplacian variance
-(55–64%): BSD's blurred frames are noisy, and a fine-scale energy counts
-noise as detail, which today's 3×3 median exists to stop. Against section
-22's rules it fails rules 1 and 2 as well. **Today's metric stays.**
+Against section 22's rules it fails rules 1 to 4 (its first-set label
+score, 72%, is under 75%). **Today's metric stays.**
+
+The BSD loss is the one section 4 measured for Laplacian variance
+(55–64%). Four checks on why, none of them a candidate (`clip_bsd.py`):
+
+| on BSD, ±7 window | shortfall removed |
+|---|---|
+| today's metric | 79% |
+| LoG energy σ = 1, the pick | 61% |
+| the same after today's 3×3 median (grain?) | 59% |
+| LoG σ = 1 over σ = 2, unaffected by contrast (contrast?) | 44% |
+| LoG energy σ = 2 / σ = 3 (blur too long for 1 px?) | 61% / 62% |
+| second-derivative energy along the weaker axis only (direction?) | 71% |
+
+Not grain, not contrast, not scale: mostly direction. Shake smears one
+way; summed over both axes, an energy measure keeps the sharp direction's
+detail, while today's metric judges the blurrier axis. A weaker-axis energy
+is a lead for a next round, which would need its own held-out data, since
+BSD has now been looked at for it.
+
+**Who judged the labels, and two departures from section 22.** All 150
+label judgements (60 in section 22's set, 90 in the fresh one) were made by
+Claude, the model doing this work, as the only rater, from the crops on
+screen. They stand in for the owner's eye and are one rater's view, not
+people agreeing. The crops were shown at full size (1×), not at 2× as
+section 22 says. Today's score had been computed and printed for every
+frame before the first set was labelled (section 22's opening numbers), so
+"before any candidate was computed" holds for the other candidates only;
+no score was looked at for the labelled pairs before labelling.
 
 What the run showed about testing, which is what carries forward:
 
