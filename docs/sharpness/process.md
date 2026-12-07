@@ -669,3 +669,34 @@ on a frame two away from a crisp one), and it is the case the section 9
 tracking-pan result already pointed at. Comparing the same region across
 neighbouring frames, which needs concept 1's frame source, is the next
 thing to test; these scripts are the harness for it.
+
+## 25. Most of the owner's clips are AI-generated
+
+The owner says most clips they extract frames from are AI-generated, like
+the one in sections 22–24. Three things follow.
+
+**BSD becomes a side check, not a veto.** Generated video has no camera
+shake and no sensor noise, and BSD is exactly that: heavy real shake on
+noisy frames. Read again without it, section 24's decision stands: the
+LoG pick still only ties today's metric on the fresh labels (80% each) and
+loses on the clear pairs (67% against 92%).
+
+**What reads as soft in a generated clip is mostly the face.** Of the 25
+pairs judged clearly different across both label sets, 22 came down to the
+face (eyes warped, a face smeared mid-turn), 2 to a hand and 1 to hair and
+hands (the `reason` field in `clip_labels.json` and
+`clip_labels_fresh.json`). Generators render a face badly on some frames,
+and those frames look worse even where their edges are crisp. A sharpness
+score measures how crisp edges are across the frame; it cannot tell a
+malformed face from a good one. Picking the best frame of a generated clip
+is closer to "is the face rendered properly", which needs a face-aware
+measure, not a sharper sharpness score. On device that means a model
+served from the app's own origin, and WebAssembly would need
+`'wasm-unsafe-eval'` added to the CSP (sections 2 and 14).
+
+**Test material should be generated clips.** Several, from different
+generators, with labels balanced by frame type (section 24) and the reason
+for each clear call recorded. Phone clips and BSD stay as secondary checks.
+The region-by-region comparison across neighbouring frames (section 24)
+is still the next thing to try for smeared hands and hair; a face measure
+is a separate one.
