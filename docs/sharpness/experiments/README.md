@@ -40,6 +40,11 @@ from the repo root.
 | `rbv_analyse.py DATA OUT_DIR` | real hand-held clips | [handheld.md](results/handheld.md) |
 | `fba.py DATA [CACHE.json]` | merging neighbouring frames; the cache keeps the results if printing fails | [merge.md](results/merge.md), ~15 min |
 | `peaking.py DATA OUT.jpg` | focus peaking picture | [peaking.jpg](results/peaking.jpg) |
+| `clip_synth.py CLIP WORK` | known blur on a real clip, added before re-encoding it with its own settings (shake: whole frame; subject: a fifth of it) | `WORK/{shake,subject}.npz`; [owner_clip.md](results/owner_clip.md) |
+| `clip_phase.py CLIP WORK` | the same pictures as P-frames and as B-frames, and with 1 px of blur | `WORK/phase.npz` |
+| `clip_eval.py CLIP WORK labels.json…` | pairs, ±3 window, frame type, blind labels (`clip_labels.json`, `clip_labels_fresh.json`) | [owner_clip.md](results/owner_clip.md), ~2 min |
+| `clip_round2.py WORK` | round two: gradient and LoG energies on the shake set and the compression test | [owner_clip.md](results/owner_clip.md), ~3 min |
+| `clip_bsd.py DATA` | BSD ±7 window for today's metric and LoG energy only | [owner_clip.md](results/owner_clip.md) |
 | `browser/run_bench.mjs CLIPS clip…` | seek vs hidden video vs WebCodecs, in Chromium | [decode_bench.md](results/decode_bench.md) |
 | `browser/batch_cost.mjs CLIP RUNS` | a real batch run with and without the capture-time score | [decode_bench.md](results/decode_bench.md) |
 | `browser/js_costs.mjs` | JavaScript FFT and peaking cost | [decode_bench.md](results/decode_bench.md) |

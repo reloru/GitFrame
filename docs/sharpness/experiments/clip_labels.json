@@ -1,0 +1,422 @@
+[
+{
+"a": 100,
+"b": 101,
+"sharper": null,
+"strength": 0,
+"kind": "bg"
+},
+{
+"a": 120,
+"b": 121,
+"sharper": null,
+"strength": 0,
+"kind": "bg"
+},
+{
+"a": 140,
+"b": 141,
+"sharper": null,
+"strength": 0,
+"kind": "bg"
+},
+{
+"a": 160,
+"b": 161,
+"sharper": null,
+"strength": 0,
+"kind": "bg"
+},
+{
+"a": 180,
+"b": 181,
+"sharper": null,
+"strength": 0,
+"kind": "bg"
+},
+{
+"a": 200,
+"b": 201,
+"sharper": null,
+"strength": 0,
+"kind": "bg"
+},
+{
+"a": 220,
+"b": 221,
+"sharper": null,
+"strength": 0,
+"kind": "bg"
+},
+{
+"a": 240,
+"b": 241,
+"sharper": null,
+"strength": 0,
+"kind": "bg"
+},
+{
+"a": 260,
+"b": 261,
+"sharper": null,
+"strength": 0,
+"kind": "bg"
+},
+{
+"a": 280,
+"b": 281,
+"sharper": null,
+"strength": 0,
+"kind": "bg"
+},
+{
+"a": 300,
+"b": 301,
+"sharper": null,
+"strength": 0,
+"kind": "bg"
+},
+{
+"a": 320,
+"b": 321,
+"sharper": null,
+"strength": 0,
+"kind": "bg"
+},
+{
+"a": 340,
+"b": 341,
+"sharper": null,
+"strength": 0,
+"kind": "bg"
+},
+{
+"a": 360,
+"b": 361,
+"sharper": null,
+"strength": 0,
+"kind": "bg"
+},
+{
+"a": 380,
+"b": 381,
+"sharper": null,
+"strength": 0,
+"kind": "bg"
+},
+{
+"a": 420,
+"b": 421,
+"sharper": 421,
+"strength": 1,
+"kind": "dance"
+},
+{
+"a": 424,
+"b": 425,
+"sharper": null,
+"strength": 0,
+"kind": "dance"
+},
+{
+"a": 428,
+"b": 429,
+"sharper": 428,
+"strength": 2,
+"kind": "dance"
+},
+{
+"a": 432,
+"b": 433,
+"sharper": 433,
+"strength": 2,
+"kind": "dance"
+},
+{
+"a": 436,
+"b": 437,
+"sharper": null,
+"strength": 0,
+"kind": "dance"
+},
+{
+"a": 440,
+"b": 441,
+"sharper": null,
+"strength": 0,
+"kind": "dance"
+},
+{
+"a": 444,
+"b": 445,
+"sharper": null,
+"strength": 0,
+"kind": "dance"
+},
+{
+"a": 448,
+"b": 449,
+"sharper": 448,
+"strength": 1,
+"kind": "dance"
+},
+{
+"a": 452,
+"b": 453,
+"sharper": null,
+"strength": 0,
+"kind": "dance"
+},
+{
+"a": 456,
+"b": 457,
+"sharper": 457,
+"strength": 1,
+"kind": "dance"
+},
+{
+"a": 460,
+"b": 461,
+"sharper": null,
+"strength": 0,
+"kind": "dance"
+},
+{
+"a": 464,
+"b": 465,
+"sharper": 464,
+"strength": 1,
+"kind": "dance"
+},
+{
+"a": 468,
+"b": 469,
+"sharper": null,
+"strength": 0,
+"kind": "dance"
+},
+{
+"a": 472,
+"b": 473,
+"sharper": 473,
+"strength": 1,
+"kind": "dance"
+},
+{
+"a": 476,
+"b": 477,
+"sharper": null,
+"strength": 0,
+"kind": "dance"
+},
+{
+"a": 480,
+"b": 481,
+"sharper": null,
+"strength": 0,
+"kind": "dance"
+},
+{
+"a": 484,
+"b": 485,
+"sharper": 485,
+"strength": 1,
+"kind": "dance"
+},
+{
+"a": 488,
+"b": 489,
+"sharper": null,
+"strength": 0,
+"kind": "dance"
+},
+{
+"a": 492,
+"b": 493,
+"sharper": 492,
+"strength": 1,
+"kind": "dance"
+},
+{
+"a": 496,
+"b": 497,
+"sharper": null,
+"strength": 0,
+"kind": "dance"
+},
+{
+"a": 500,
+"b": 501,
+"sharper": 501,
+"strength": 1,
+"kind": "dance"
+},
+{
+"a": 504,
+"b": 505,
+"sharper": 505,
+"strength": 2,
+"kind": "dance"
+},
+{
+"a": 508,
+"b": 509,
+"sharper": 508,
+"strength": 2,
+"kind": "dance"
+},
+{
+"a": 512,
+"b": 513,
+"sharper": null,
+"strength": 0,
+"kind": "dance"
+},
+{
+"a": 516,
+"b": 517,
+"sharper": 517,
+"strength": 2,
+"kind": "dance"
+},
+{
+"a": 520,
+"b": 521,
+"sharper": 521,
+"strength": 1,
+"kind": "dance"
+},
+{
+"a": 524,
+"b": 525,
+"sharper": 525,
+"strength": 2,
+"kind": "dance"
+},
+{
+"a": 528,
+"b": 529,
+"sharper": 528,
+"strength": 1,
+"kind": "dance"
+},
+{
+"a": 532,
+"b": 533,
+"sharper": null,
+"strength": 0,
+"kind": "dance"
+},
+{
+"a": 536,
+"b": 537,
+"sharper": 537,
+"strength": 1,
+"kind": "dance"
+},
+{
+"a": 540,
+"b": 541,
+"sharper": 540,
+"strength": 2,
+"kind": "dance"
+},
+{
+"a": 544,
+"b": 545,
+"sharper": null,
+"strength": 0,
+"kind": "dance"
+},
+{
+"a": 548,
+"b": 549,
+"sharper": null,
+"strength": 0,
+"kind": "dance"
+},
+{
+"a": 552,
+"b": 553,
+"sharper": null,
+"strength": 0,
+"kind": "dance"
+},
+{
+"a": 556,
+"b": 557,
+"sharper": 557,
+"strength": 2,
+"kind": "dance"
+},
+{
+"a": 560,
+"b": 561,
+"sharper": null,
+"strength": 0,
+"kind": "dance"
+},
+{
+"a": 564,
+"b": 565,
+"sharper": null,
+"strength": 0,
+"kind": "dance"
+},
+{
+"a": 568,
+"b": 569,
+"sharper": null,
+"strength": 0,
+"kind": "dance"
+},
+{
+"a": 572,
+"b": 573,
+"sharper": 573,
+"strength": 2,
+"kind": "dance"
+},
+{
+"a": 576,
+"b": 577,
+"sharper": 577,
+"strength": 2,
+"kind": "dance"
+},
+{
+"a": 580,
+"b": 581,
+"sharper": 580,
+"strength": 1,
+"kind": "dance"
+},
+{
+"a": 584,
+"b": 585,
+"sharper": 585,
+"strength": 2,
+"kind": "dance"
+},
+{
+"a": 588,
+"b": 589,
+"sharper": 589,
+"strength": 2,
+"kind": "dance"
+},
+{
+"a": 592,
+"b": 593,
+"sharper": 592,
+"strength": 2,
+"kind": "dance"
+},
+{
+"a": 596,
+"b": 597,
+"sharper": null,
+"strength": 0,
+"kind": "dance"
+}
+]

@@ -456,3 +456,216 @@ windows already tie for the top score after rounding).
 So the "today's metric is the best candidate" finding holds for heavy
 camera shake only. The README now says so up front, and the concepts are on
 hold until a measure is shown to work on real phone clips.
+
+## 22. A test built from the owner's own clip: the rules, set first
+
+The owner sent a clip to test against: 25 s, 416×752 portrait, 24 fps,
+H.264 High at 4.8 Mbit/s with B-frames (600 frames: 4 I, 171 P, 425 B).
+It is AI-generated, not phone footage: a swirling neon background, then a
+dancing cartoon character whose hands, sleeves and hair smear on fast
+moves. It is not committed; the scripts take its path.
+
+Today's metric on it spans 53–68 over the clip, but from one frame to the
+next it mostly follows the encoder, not blur. Each frame's score minus the
+mean of its two neighbours averages +0.65 on P-frames and −0.26 on
+B-frames, and that frame-to-frame swing correlates 0.63 with the frame's
+size in bytes. The visible softness (a smeared hand two frames before a
+crisp one) moves the score less than the frame type does. That is the
+owner's 54–56 complaint seen from the other side: the number does move,
+just not with what the eye sees.
+
+So any measure has to pass a test where compression varies the way it does
+in a real file. The rules, written before any candidate was scored:
+
+**Synthetic set (exact truth, real content, real compression).** Every frame
+of the clip gets an added blur level drawn at random from 0, 1, 2 and 3 px,
+applied *before* re-encoding the whole 600-frame sequence with the source's
+settings (libx264 High, 4.84 Mbit/s, B-frames on, 24 fps), so neighbouring
+frames differ in content, frame type and blur, as in a real file. Two
+versions: *shake*, a straight motion blur over the whole frame in a random
+direction; *subject*, the same blur inside a soft-edged ellipse covering
+about a fifth of the frame, held for 12-frame stretches, the rest
+untouched. Tests, on the decoded frames:
+
+- *pairs*: every two frames 1–3 apart with different blur levels; the share
+  where the less blurred one scores higher (a tie counts half), by level gap;
+- *window*: for each ±3 window, how often the top-scoring frame has the
+  window's lowest blur level, against chance;
+- *frame type*: frames 1–3 apart with the same blur level, one P and one B;
+  the share where the P-frame scores higher. A measure blind to compression
+  lands near 50%.
+
+**Real labels.** 60 neighbouring pairs (45 from the dance, frames 420–600;
+15 from the background-only part, frames 100–380), shown side by side at
+2× in a random left/right order and labelled *left sharper*, *right
+sharper* or *no visible difference* before any candidate was computed.
+Scored on the pairs with a visible difference.
+
+**BSD.** The ±7 window test of section 4, so a new measure can't win here by
+losing heavy camera shake.
+
+**Candidates.** Today's metric (with and without its median), Laplacian
+variance, Tenengrad, today's metric on the sharpest tenth of 64 px blocks,
+and contrast-normalised edge steepness from section 13 (slope over the
+local 9 px range at edge pixels), as the share of edge pixels above 0.25
+and as a high percentile of the ratio. Parameters may be tuned on the shake
+set only; the subject set, the labels and BSD are held out.
+
+**Bar to replace today's metric.** A candidate replaces it only if all hold:
+
+1. pairs at a 1 px gap: at least 5 points above today's metric on both the
+   shake and the subject set, and no lower at 2 and 3 px;
+2. frame type: 40–60%;
+3. real labels: at least 75%, and at least today's metric;
+4. BSD window test: removes at least 76% of a random pick's shortfall
+   (today: 79%);
+5. cost in JavaScript at 1024 px: at most twice today's.
+
+If none clears the bar, the result is reported as it stands and today's
+metric stays.
+
+## 23. First results, a compression test, and the rules amended before the held-out run
+
+The first round (`clip_eval.py`, [results](experiments/results/owner_clip.md))
+cleared nobody:
+
+- Today's metric picks the visibly sharper frame of a labelled pair 56% of
+  the time (25 pairs): chance. 23 of those 25 pairs are two B-frames side by
+  side, so this is not the frame-type swing; it simply doesn't see a
+  smeared hand. Laplacian variance and today's metric on its sharpest tenth
+  of blocks get 80%.
+- Shake blur over the whole frame is easy for everyone (89–97% at a 1 px
+  gap). Blur over a fifth of the frame is hard for everyone (61–69%).
+
+Two of the section 22 rules turned out to be built on a wrong assumption.
+
+**The frame-type rule compared different pictures.** Its pairs are frames
+1–3 apart, so the P-frame and the B-frame show different content, and x264
+chooses P-frames by content. `clip_phase.py` holds the picture fixed: the
+clip encoded twice with a fixed pattern of three B-frames between P-frames,
+the second copy shifted by one frame, so 294 frames are a P-frame in one
+file and a B-frame in the other; and a third copy with 1 px of blur on
+every frame, frame types matching the first. On the same picture, every
+measure that counts detail ranks the P-frame copy higher 80–95% of the
+time, today's metric included (88%), and the edge-steepness measures rank
+the B-frame copy higher (P above B 21%), though round one showed them near
+50%. B-frames really do carry less fine detail, so nothing is blind to
+compression; what matters is how big the effect is next to blur. As a share
+of the 1 px blur effect on the same frames, it is 0.18 for today's metric
+and 0.09–0.11 for gradient and Laplacian-of-Gaussian energy.
+
+**Subject blur at 1 px barely survives the encode.** Decoded, a 1 px subject
+frame is 0.985 SSIM to its blurred original and 0.984 to its unblurred one
+(`clip_synth.py`'s table), so that column is mostly codec noise.
+
+**The shake clause of rule 1 asked for 98%**, above every candidate measured;
+the best is 97%. That is reported as a miss against the rule as written.
+
+**Round two** (`clip_round2.py`) tried gradient and Laplacian-of-Gaussian
+energy at four smoothing scales, each summed over the frame and as a mean
+of per-region logs, and a band ratio. Chosen on the shake set and the
+compression test only, the one pick is **Laplacian-of-Gaussian energy at
+σ = 1 px** (log of the mean squared, scale-normalised response): 97% at a
+1 px gap and 98% in the ±3 window on shake (today 93%, 93%), compression
+effect 0.09 of a 1 px blur (today 0.18). No runner-up is carried, so the
+held-out data stays held out.
+
+**Fresh labels.** The section 22 labels have been seen next to round-one
+results, and this pick is kin to Laplacian variance, which did well on
+them, so they can't confirm it. 90 new dance pairs, (i+1, i+2) and
+(i+2, i+3) for the same i, none repeating a section 22 pair, are labelled
+blind the same way before the pick is scored on any labels. The decision
+uses these, with a bootstrap interval.
+
+**The amended bar.** The pick replaces today's metric if all hold:
+
+1. no worse than today's metric at any gap, and in the ±3 window, on both
+   the shake and the subject set;
+2. compression effect at most today's (0.18 of a 1 px blur);
+3. fresh labels: at least 75%, and above today's metric;
+4. BSD ±7 window: removes at least 76% of a random pick's shortfall;
+5. cost in JavaScript at 1024 px: at most twice today's.
+
+Both the section 22 rules and these are reported.
+
+## 24. The held-out run: today's metric stays
+
+Run once, after section 23 was committed
+([results](experiments/results/owner_clip.md)):
+
+| | today's metric | LoG energy σ = 1 |
+|---|---|---|
+| shake, pairs at 1 / 2 / 3 px, ±3 window | 93 / 100 / 100%, 93% | 97 / 100 / 100%, 98% |
+| subject, pairs at 1 / 2 / 3 px, ±3 window | 64 / 81 / 88%, 63% | 69 / 87 / 91%, 72% |
+| compression effect, share of a 1 px blur | 0.18 | 0.09 |
+| fresh labels, 30 visible pairs | 80% (clear: 92% of 12) | 80% (clear: 67% of 12) |
+| first labels, 25 visible pairs | 56% | 72% |
+| BSD ±7 window, shortfall removed | 79% | 61% |
+
+Against section 23's bar it fails two rules: it does not beat today's
+metric on the fresh labels (a tie, and worse on the clear pairs), and on
+BSD it removes 61% of a random pick's shortfall where the floor is 76%.
+Against section 22's rules it fails rules 1 to 4 (its first-set label
+score, 72%, is under 75%). **Today's metric stays.**
+
+The BSD loss is the one section 4 measured for Laplacian variance
+(55–64%). Four checks on why, none of them a candidate (`clip_bsd.py`):
+
+| on BSD, ±7 window | shortfall removed |
+|---|---|
+| today's metric | 79% |
+| LoG energy σ = 1, the pick | 61% |
+| the same after today's 3×3 median (grain?) | 59% |
+| LoG σ = 1 over σ = 2, unaffected by contrast (contrast?) | 44% |
+| LoG energy σ = 2 / σ = 3 (blur too long for 1 px?) | 61% / 62% |
+| second-derivative energy along the weaker axis only (direction?) | 71% |
+
+Not grain, not contrast, not scale: mostly direction. Shake smears one
+way; summed over both axes, an energy measure keeps the sharp direction's
+detail, while today's metric judges the blurrier axis. A weaker-axis energy
+is a lead for a next round, which would need its own held-out data, since
+BSD has now been looked at for it.
+
+**Who judged the labels, and two departures from section 22.** All 150
+label judgements (60 in section 22's set, 90 in the fresh one) were made by
+Claude, the model doing this work, as the only rater, from the crops on
+screen. They stand in for the owner's eye and are one rater's view, not
+people agreeing. The crops were shown at full size (1×), not at 2× as
+section 22 says. Today's score had been computed and printed for every
+frame before the first set was labelled (section 22's opening numbers), so
+"before any candidate was computed" holds for the other candidates only;
+no score was looked at for the labelled pairs before labelling.
+
+What the run showed about testing, which is what carries forward:
+
+- **A label set has to be balanced by frame type.** The two label sets came
+  out 56% and 80% for today's metric, not by chance alone: the first was 23
+  of 25 pairs of two B-frames, the fresh one 28 of 30 pairs of a P-frame
+  beside a B-frame, because both were drawn at fixed offsets from a frame
+  number and the encoder's pattern repeats. On the fresh set the B-frame
+  was the visibly sharper one 18 times out of 28. A measure that leans to
+  P-frames (Laplacian variance) gets 100% where the P-frame is sharper and
+  33% where it isn't. Pairs need to be drawn to cover B–B, P-sharper and
+  B-sharper in known numbers, and reported split that way.
+- **A label set needs more pairs than one clip gives.** With 25–30 visible
+  pairs the 95% interval spans about 30 points. Separating 70% from 80%
+  needs over 100 visible pairs, which at about one visible difference in
+  three pairs is several hundred judged pairs, from more than one clip.
+- **Blur must go in before the encode.** Re-encoded with the source's
+  settings, 1 px of blur on a fifth of the frame comes out nearly
+  indistinguishable from none (SSIM 0.985 against 0.984). Blurring decoded
+  frames would have kept it and flattered every measure.
+- **The compression test isolates the encoder.** The same picture as a
+  P-frame and as a B-frame shows every detail measure ranking the P-frame
+  copy higher 80–95% of the time. The useful number is the size of that
+  effect against 1 px of blur on the same frames (0.18 for today's
+  metric), not its direction.
+
+And about the measure: no single-frame score tried here sees blur on a
+fifth of the frame reliably. The best ±3 window pick on the subject set is
+73% (chance 29%), against 93–99% when the whole frame is blurred. That is
+what the owner's eye picks up in this clip (a smeared hand, a softened face
+on a frame two away from a crisp one), and it is the case the section 9
+tracking-pan result already pointed at. Comparing the same region across
+neighbouring frames, which needs concept 1's frame source, is the next
+thing to test; these scripts are the harness for it.
