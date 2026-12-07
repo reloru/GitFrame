@@ -20,6 +20,7 @@ from scipy import ndimage
 
 import metrics as m
 from clip_eval import CANDIDATES as ROUND1, pairs_by_gap, window
+from metrics import log_energy
 
 BLOCK = 16
 
@@ -30,11 +31,6 @@ def grad_energy(y, sigma):
     gx = ndimage.sobel(s, 1, mode='nearest') / 8
     gy = ndimage.sobel(s, 0, mode='nearest') / 8
     return gx * gx + gy * gy
-
-
-def log_energy(y, sigma):
-    """Squared Laplacian of Gaussian at `sigma` px, scale-normalised."""
-    return (sigma * sigma * ndimage.gaussian_laplace(y.astype(np.float64), sigma)) ** 2
 
 
 def block_means(e, block=BLOCK):

@@ -1,11 +1,12 @@
 """Score the owner's clip and its synthetic versions; run the section 22 tests.
 
-    python3 clip_eval.py CLIP.mp4 WORK_DIR [labels.json]
+    python3 clip_eval.py CLIP.mp4 WORK_DIR [labels.json ...]
 
 WORK_DIR holds shake.npz and subject.npz from clip_synth.py. Scores are
 cached in WORK_DIR/scores.npz (delete it after changing a candidate).
 Prints markdown tables: pairs by blur gap, the ±3 window, the frame-type
-check, the real labels, and the real clip's P/B swing.
+check, the real labels (with a 95% bootstrap interval), and the real
+clip's P/B swing.
 """
 import json
 import os
@@ -52,6 +53,7 @@ CANDIDATES = {
     'edge steepness, share >= 0.25': crisp_share,
     'edge steepness, 90th pct': steep_p90,
     'edge steepness, top-contrast mean': m.edge_width,
+    'LoG energy 1.0 (section 23 pick)': m.log_sharpness,
 }
 
 
@@ -114,6 +116,15 @@ def labels_test(s, labels, strength=1):
     return float(np.mean(got)), len(got)
 
 
+def bootstrap(s, labels, n=10000, seed=1):
+    """95% interval on the labels test, resampling the visible pairs."""
+    got = np.array([better(s[r['sharper']], s[r['a'] if r['sharper'] == r['b'] else r['b']])
+                    for r in labels if r['sharper'] is not None])
+    rng = np.random.default_rng(seed)
+    means = got[rng.integers(0, len(got), (n, len(got)))].mean(axis=1)
+    return float(np.percentile(means, 2.5)), float(np.percentile(means, 97.5))
+
+
 def same_spread(s, labels):
     """Median |score difference| on 'no visible difference' pairs over the median on visible ones."""
     same = [abs(s[r['a']] - s[r['b']]) for r in labels if r['sharper'] is None]
@@ -121,7 +132,7 @@ def same_spread(s, labels):
     return float(np.median(same) / max(np.median(vis), 1e-12))
 
 
-def main(clip, work, labels_path=None):
+def main(clip, work, *label_paths):
     cache = os.path.join(work, 'scores.npz')
     sets = {}
     for name in ('shake', 'subject'):
@@ -136,7 +147,7 @@ def main(clip, work, labels_path=None):
             scores[name] = score_all(np.load(os.path.join(work, f'{name}.npz'))['frames'])
         np.savez(cache, **scores)
     real_types = frame_types(clip)
-    labels = json.load(open(labels_path)) if labels_path else None
+    label_sets = [(os.path.basename(p), json.load(open(p))) for p in label_paths]
     names = list(CANDIDATES)
 
     for name, (levels, types) in sets.items():
@@ -154,20 +165,21 @@ def main(clip, work, labels_path=None):
     print('### the real clip\n')
     head = '| measure | range over the clip | P above B, frames 1–3 apart |'
     sep = '|---|---|---|'
-    if labels:
-        head += ' labelled pairs, visible (clear) | spread on "same" pairs vs visible |'
+    for name, _ in label_sets:
+        head += f' {name}: visible [95% interval] (clear) | "same" spread ÷ visible |'
         sep += '---|---|'
     print(head)
     print(sep)
     for c, cand in enumerate(names):
         s = scores['real'][:, c]
         row = f'| {cand} | {np.nanmin(s):.4g}–{np.nanmax(s):.4g} | {p_over_b(s, real_types):.0%} |'
-        if labels:
+        for _, labels in label_sets:
             acc, n = labels_test(s, labels)
+            lo, hi = bootstrap(s, labels)
             acc2, n2 = labels_test(s, labels, 2)
-            row += f' {acc:.0%} of {n} ({acc2:.0%} of {n2}) | {same_spread(s, labels):.2f} |'
+            row += f' {acc:.0%} of {n} [{lo:.0%}–{hi:.0%}] ({acc2:.0%} of {n2}) | {same_spread(s, labels):.2f} |'
         print(row)
 
 
 if __name__ == '__main__':
-    main(*sys.argv[1:4])
+    main(*sys.argv[1:])

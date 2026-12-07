@@ -11,7 +11,7 @@ Encodes the clip's frames three times with clip_synth.py's settings:
   frames in a P-frame in one file and a B-frame in the other, with
   identical content;
 - C: as A, with 1 px of straight motion blur in a random direction on every
-  frame (so C's frame types mostly match A's).
+  frame (its frame types match A's).
 
 Writes WORK_DIR/phase.npz: for each source frame, its decoded copy from A,
 B and C and the frame types, so a measure's compression effect (A against B

@@ -29,6 +29,34 @@ real phone footage, which this one hasn't shown. The next step is to test
 candidate measures on real phone clips where people agree which frames look
 sharper, before building any concept.
 
+**A test built from the owner's own clip** (an AI-generated dance clip, not
+phone footage; [process.md](process.md) sections 22–24,
+[results](experiments/results/owner_clip.md)) now checks a measure three
+ways: known blur added *before* re-encoding the real clip with its own
+settings; the same picture encoded as a P-frame and as a B-frame; and blind
+judgements of which of two neighbouring frames looks sharper. What it found:
+
+- Today's score moves from frame to frame mostly with the encoder: P-frames
+  score above their neighbours, B-frames below (correlation 0.63 with frame
+  size). The effect is small next to real blur (a fifth of what 1 px of
+  blur does) but it is all that is left when frames differ only slightly.
+- Whole-frame blur is easy for every measure tried (today's: 93% of pairs
+  1 px apart, 93% in a ±3 window). Blur on a fifth of the frame, like a
+  smeared hand, is hard for all of them (today's: 64% and 63%; the best:
+  73% in the window, chance 29%).
+- Twenty-four other single-frame measures were tried. The best on the clip
+  (Laplacian-of-Gaussian energy) beat today's on every synthetic test and
+  halved its sensitivity to compression, but tied it on fresh blind labels
+  and lost heavy camera shake on BSD (61% vs 79%). **Today's metric stays.**
+- Label tests need many more pairs (over 100 with a visible difference)
+  and must be balanced by frame type: two label sets from the same clip
+  gave today's score 56% and 80%, because one was nearly all B-frame pairs
+  and the other nearly all P-beside-B.
+
+So the next measure to test is one that compares the same region across
+neighbouring frames (concept 1's frame source), with these scripts as the
+harness.
+
 ## What the measurements say (on BSD's heavy camera shake)
 
 Today every captured frame gets one whole-picture blur score (Crété et al.,
@@ -426,3 +454,4 @@ Measured and left out, so they don't come back as new ideas (details in
 | What a lane looks like on real clips | [lanes.png](experiments/results/lanes.png) |
 | Focus peaking on two neighbouring frames | [peaking.jpg](experiments/results/peaking.jpg) |
 | Concepts 1 and 2 sketched from real scores | [mockup.png](experiments/results/mockup.png) |
+| The owner's clip: blur added before the encode, P/B compression test, blind labels, BSD check | [owner_clip.md](experiments/results/owner_clip.md) |

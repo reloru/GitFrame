@@ -546,7 +546,7 @@ clip encoded twice with a fixed pattern of three B-frames between P-frames,
 the second copy shifted by one frame, so 294 frames are a P-frame in one
 file and a B-frame in the other; and a third copy with 1 px of blur on
 every frame, frame types matching the first. On the same picture, every
-measure that counts detail ranks the P-frame copy higher 83–95% of the
+measure that counts detail ranks the P-frame copy higher 80–95% of the
 time, today's metric included (88%), and the edge-steepness measures rank
 the B-frame copy higher (P above B 21%), though round one showed them near
 50%. B-frames really do carry less fine detail, so nothing is blind to
@@ -587,3 +587,59 @@ uses these, with a bootstrap interval.
 5. cost in JavaScript at 1024 px: at most twice today's.
 
 Both the section 22 rules and these are reported.
+
+## 24. The held-out run: today's metric stays
+
+Run once, after section 23 was committed
+([results](experiments/results/owner_clip.md)):
+
+| | today's metric | LoG energy σ = 1 |
+|---|---|---|
+| shake, pairs at 1 / 2 / 3 px, ±3 window | 93 / 100 / 100%, 93% | 97 / 100 / 100%, 98% |
+| subject, pairs at 1 / 2 / 3 px, ±3 window | 64 / 81 / 88%, 63% | 69 / 87 / 91%, 72% |
+| compression effect, share of a 1 px blur | 0.18 | 0.09 |
+| fresh labels, 30 visible pairs | 80% (clear: 92% of 12) | 80% (clear: 67% of 12) |
+| first labels, 25 visible pairs | 56% | 72% |
+| BSD ±7 window, shortfall removed | 79% | 61% |
+
+Against section 23's bar it fails two rules: it does not beat today's
+metric on the fresh labels (a tie, and worse on the clear pairs), and on
+BSD it removes 61% of a random pick's shortfall where the floor is 76%.
+That BSD loss is the one section 4 measured for Laplacian variance
+(55–64%): BSD's blurred frames are noisy, and a fine-scale energy counts
+noise as detail, which today's 3×3 median exists to stop. Against section
+22's rules it fails rules 1 and 2 as well. **Today's metric stays.**
+
+What the run showed about testing, which is what carries forward:
+
+- **A label set has to be balanced by frame type.** The two label sets came
+  out 56% and 80% for today's metric, not by chance alone: the first was 23
+  of 25 pairs of two B-frames, the fresh one 28 of 30 pairs of a P-frame
+  beside a B-frame, because both were drawn at fixed offsets from a frame
+  number and the encoder's pattern repeats. On the fresh set the B-frame
+  was the visibly sharper one 18 times out of 28. A measure that leans to
+  P-frames (Laplacian variance) gets 100% where the P-frame is sharper and
+  33% where it isn't. Pairs need to be drawn to cover B–B, P-sharper and
+  B-sharper in known numbers, and reported split that way.
+- **A label set needs more pairs than one clip gives.** With 25–30 visible
+  pairs the 95% interval spans about 30 points. Separating 70% from 80%
+  needs over 100 visible pairs, which at about one visible difference in
+  three pairs is several hundred judged pairs, from more than one clip.
+- **Blur must go in before the encode.** Re-encoded with the source's
+  settings, 1 px of blur on a fifth of the frame comes out nearly
+  indistinguishable from none (SSIM 0.985 against 0.984). Blurring decoded
+  frames would have kept it and flattered every measure.
+- **The compression test isolates the encoder.** The same picture as a
+  P-frame and as a B-frame shows every detail measure ranking the P-frame
+  copy higher 80–95% of the time. The useful number is the size of that
+  effect against 1 px of blur on the same frames (0.18 for today's
+  metric), not its direction.
+
+And about the measure: no single-frame score tried here sees blur on a
+fifth of the frame reliably. The best ±3 window pick on the subject set is
+73% (chance 29%), against 93–99% when the whole frame is blurred. That is
+what the owner's eye picks up in this clip (a smeared hand, a softened face
+on a frame two away from a crisp one), and it is the case the section 9
+tracking-pan result already pointed at. Comparing the same region across
+neighbouring frames, which needs concept 1's frame source, is the next
+thing to test; these scripts are the harness for it.

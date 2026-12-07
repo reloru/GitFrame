@@ -178,6 +178,17 @@ def edge_width(y, median=True):
     return float(np.mean(g[mask] / np.maximum(contrast[mask], 1)))
 
 
+def log_energy(y, sigma=1.0):
+    """Squared Laplacian of Gaussian at `sigma` px, scale-normalised."""
+    return (sigma * sigma * ndimage.gaussian_laplace(y.astype(np.float64), sigma)) ** 2
+
+
+def log_sharpness(y, sigma=1.0):
+    """Section 23's pick: log of the mean squared LoG response; None when flat."""
+    e = float(log_energy(y, sigma).mean())
+    return None if e <= 0 else float(np.log(e))
+
+
 CANDIDATES = {
     'crete': lambda y: crete(y, True),
     'crete_raw': lambda y: crete(y, False),
@@ -188,6 +199,7 @@ CANDIDATES = {
     'tenengrad_med': lambda y: tenengrad(y, True),
     'grad_top': grad_top,
     'edge_width': edge_width,
+    'log_sharpness': log_sharpness,
 }
 
 
